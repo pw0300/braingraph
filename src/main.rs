@@ -1,5 +1,6 @@
 use braingraph::audit::cmd_audit;
 use braingraph::config::{cmd_init, Config};
+use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
 use braingraph::lint::run_lint;
 use braingraph::mcp::serve_stdio;
@@ -198,6 +199,26 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Closed-loop Expected -> Actual -> Gap -> Fix diagnostics report
+    Diagnose {
+        #[arg(long)]
+        filter: Option<String>,
+        #[arg(long)]
+        high_only: bool,
+        #[arg(long)]
+        include_accepted: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Git-diff scoped PR gate: surfaces open gaps touching changed files or their 1-hop links
+    CheckPr {
+        #[arg(long, default_value = "main")]
+        base: String,
+        #[arg(long)]
+        fail_on_high: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -344,7 +365,7 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
                 println!(
-                    "refresh ({:.2}s): nodes={} (docs={}, tickets={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), bridges={}, h1_holes={}, ticket_drift={}, contradictions={}, html_nodes={}",
+                    "refresh ({:.2}s): nodes={} (docs={}, tickets={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), bridges={}, h1_holes={}, ticket_drift={}, contradictions={}, open_gaps={} (HIGH={}), accepted={}, html_nodes={}",
                     res.elapsed_s,
                     res.build_graph.nodes,
                     res.build_graph.doc_nodes,
@@ -359,6 +380,9 @@ fn main() {
                     res.build_graph.h1_holes,
                     res.build_graph.ticket_drift_holes,
                     res.contradictions_candidates,
+                    res.open_gaps,
+                    res.high_gaps,
+                    res.accepted_compromises,
                     res.html_nodes
                 );
             }
@@ -728,6 +752,54 @@ fn main() {
                     res.refreshed,
                     res.output_dir
                 );
+            }
+        }
+        Command::Diagnose {
+            filter,
+            high_only,
+            include_accepted,
+            json,
+        } => {
+            let rep = cmd_diagnose(&cfg, filter.as_deref(), high_only, include_accepted)
+                .unwrap_or_else(|e| die(e));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            } else {
+                println!(
+                    "=== Diagnosis: open={} (HIGH={}), accepted_compromises={} ===",
+                    rep.total_open, rep.high_open, rep.accepted_compromises
+                );
+                for g in rep.gaps.iter().take(30) {
+                    println!(
+                        "- [{} | {} | {}] {} -> Actual: {} | Fix: {}",
+                        g.severity, g.kind, g.status, g.expected, g.actual, g.fix
+                    );
+                }
+            }
+        }
+        Command::CheckPr {
+            base,
+            fail_on_high,
+            json,
+        } => {
+            let rep = cmd_check_pr(&cfg, &base).unwrap_or_else(|e| die(e));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            } else {
+                println!(
+                    "=== check-pr (base={}, changed={}, open_gaps={}, high={}, passed={}) ===",
+                    rep.base,
+                    rep.changed_files.len(),
+                    rep.affected_open_gaps.len(),
+                    rep.high_count,
+                    rep.passed
+                );
+                for g in &rep.affected_open_gaps {
+                    println!("- [{} | {}] {} | Fix: {}", g.severity, g.kind, g.gap, g.fix);
+                }
+            }
+            if fail_on_high && !rep.passed {
+                process::exit(2);
             }
         }
     }

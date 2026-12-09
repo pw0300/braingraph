@@ -1,5 +1,6 @@
 use braingraph::audit::cmd_audit;
 use braingraph::config::{cmd_init, Config};
+use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
 use braingraph::hypergraph::{extract_git_co_change_edges, extract_git_ticket_edges};
 use braingraph::lint::run_lint;
@@ -183,7 +184,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     )
     .unwrap();
     let tools = list_rpc["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 12);
+    assert_eq!(tools.len(), 14);
 
     let health_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bg_health", "arguments": {}}})).unwrap();
     let txt = health_rpc["result"]["content"][0]["text"].as_str().unwrap();
@@ -676,6 +677,132 @@ fn test_v04_tickets_sync_commit_links_contradictions_and_3way_drift() {
     .unwrap();
     let sync_txt = sync_rpc["result"]["content"][0]["text"].as_str().unwrap();
     assert!(sync_txt.contains("\"synced\": 1"));
+}
+
+#[test]
+fn test_v05_closed_loop_diagnose_trace_suppression_recall_gaps_and_check_pr() {
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs/alpha")).unwrap();
+    fs::create_dir_all(root.join("docs/beta")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+
+    fs::write(
+        root.join("docs/decision-traces.md"),
+        "---\ndate: 2026-12-09\ncategory: meta\nstatus: active\n---\n\n# Decision Traces\n\n| Domain | Ideal / Initial Claim | Contradicting Fact / Constraint | Compromise Shipped | Re-eval Trigger | Sources |\n|---|---|---|---|---|---|\n| alpha | 45 items quarterly plan | Engineering capacity limit | Narrowed to 30 committed items | Next quarter | [[alpha-cut]] |\n",
+    )
+    .unwrap();
+
+    fs::write(
+        root.join("docs/alpha/alpha-full.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\ntags: [alpha]\n---\n\n# Alpha Roadmap Full Plan\n\nAlpha roadmap commits 45 items in Q4 scope review.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/alpha/alpha-cut.md"),
+        "---\ndate: 2026-12-05\ncategory: specs\nstatus: active\ntags: [alpha]\n---\n\n# Alpha Roadmap Cut Plan\n\nAlpha roadmap commits 30 items in Q4 scope review.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/beta/beta-tier.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\ntags: [beta]\n---\n\n# Beta Enterprise Pricing Tier\n\nEnterprise seat license billing rate is $100 per user monthly.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/beta/beta-schedule.md"),
+        "---\ndate: 2026-12-05\ncategory: specs\nstatus: active\ntags: [beta]\n---\n\n# Beta Enterprise Pricing Schedule\n\nEnterprise seat license billing rate is $150 per user monthly.\n",
+    )
+    .unwrap();
+
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .arg("init")
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.name", "Test"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.email", "t@example.com"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["add", "-A"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["commit", "-m", "init"])
+        .output();
+
+    let cfg = Config::load(root).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let res = run_refresh(&cfg, false, false, today).unwrap();
+    assert_eq!(res.accepted_compromises, 1);
+    assert_eq!(res.open_gaps, 1);
+    assert!(cfg.diagnosis_md_path().is_file());
+    assert!(cfg.diagnostics_json_path().is_file());
+
+    let rec = cmd_recall(&cfg, "beta enterprise pricing", 5, false, false, false).unwrap();
+    assert_eq!(rec.active_gaps.len(), 1);
+    assert!(rec.active_gaps[0].gap.contains("$100"));
+
+    let ctx = cmd_context(&cfg, "beta enterprise pricing", 5).unwrap();
+    assert_eq!(ctx.active_gaps.len(), 1);
+
+    let diag = cmd_diagnose(&cfg, Some("beta"), false, true).unwrap();
+    assert_eq!(diag.total_open, 1);
+
+    // Dirty edit triggers check-pr scoped finding
+    fs::write(
+        root.join("docs/beta/beta-schedule.md"),
+        "---\ndate: 2026-12-05\ncategory: specs\nstatus: active\ntags: [beta]\n---\n\n# Beta Enterprise Pricing Schedule\n\nEnterprise seat license billing rate is $150 per user monthly (updated note).\n",
+    )
+    .unwrap();
+    let pr = cmd_check_pr(&cfg, "main").unwrap();
+    assert!(pr
+        .changed_files
+        .iter()
+        .any(|p| p.contains("beta-schedule.md")));
+    assert_eq!(pr.affected_open_gaps.len(), 1);
+
+    // MCP bg_diagnose + bg_check_pr
+    let diag_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+                "name": "bg_diagnose",
+                "arguments": {"filter": "beta"}
+            }
+        }),
+    )
+    .unwrap();
+    let diag_txt = diag_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(diag_txt.contains("\"total_open\": 1"));
+
+    let pr_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+                "name": "bg_check_pr",
+                "arguments": {"base": "main"}
+            }
+        }),
+    )
+    .unwrap();
+    let pr_txt = pr_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(pr_txt.contains("beta-schedule.md"));
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) {

@@ -1,6 +1,6 @@
 [package]
 name = "braingraph"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 description = "Local-first Rust memory engine & MCP server uniting Markdown docs, source code, supersession-aware PPR retrieval, contradiction radar, and decision traces"

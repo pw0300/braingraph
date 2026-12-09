@@ -963,6 +963,7 @@ pub struct ContextBundle {
     pub code: Vec<ContextNodeHit>,
     pub capsules: Vec<ContextCapsule>,
     pub decision_traces: Vec<String>,
+    pub active_gaps: Vec<crate::diagnose::DiagnosticGap>,
 }
 
 pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBundle, String> {
@@ -1114,8 +1115,29 @@ pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBun
                     }
                 }
             }
+            if decision_traces.len() < 4 {
+                for sec in txt.split("\n## ") {
+                    let low = sec.to_lowercase();
+                    if terms.iter().any(|t| low.contains(t)) {
+                        let preview: String = sec.lines().take(10).collect::<Vec<_>>().join("\n");
+                        if !preview.trim().is_empty() && !decision_traces.contains(&preview) {
+                            decision_traces.push(preview);
+                            if decision_traces.len() >= 4 {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+
+    let returned_paths: Vec<String> = docs
+        .iter()
+        .chain(code.iter())
+        .map(|x| x.path.clone())
+        .collect();
+    let active_gaps = crate::diagnose::load_active_gaps_for_paths(cfg, &returned_paths, 8);
 
     Ok(ContextBundle {
         query: query.to_string(),
@@ -1124,6 +1146,7 @@ pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBun
         code,
         capsules,
         decision_traces,
+        active_gaps,
     })
 }
 

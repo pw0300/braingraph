@@ -3,6 +3,7 @@
 use crate::atomic::atomic_write;
 use crate::code_graph::CodeNode;
 use crate::config::Config;
+use crate::diagnose::{load_decision_traces, match_decision_trace};
 use crate::scanner::{scan_docs, title_tokens, ClaimsByDim, DocNode, ScanOutput};
 use crate::vectors::{cosine_dot, load_qmd_doc_vectors};
 use chrono::NaiveDate;
@@ -93,23 +94,32 @@ fn best_claim_conflict(
     best_conflict
 }
 
-struct ContradictionRow {
-    conf: &'static str,
-    rank: f64,
-    domain: String,
-    dim: String,
-    ctx: String,
-    a: String,
-    b: String,
-    claim_a: String,
-    claim_b: String,
-    sim: f64,
+#[derive(Debug, Clone)]
+pub struct ContradictionRow {
+    pub conf: &'static str,
+    pub rank: f64,
+    pub domain: String,
+    pub dim: String,
+    pub ctx: String,
+    pub a: String,
+    pub b: String,
+    pub claim_a: String,
+    pub claim_b: String,
+    pub sim: f64,
 }
 
-struct DocCodeDriftRow {
-    doc_path: String,
-    code_target: String,
-    missing_symbol: String,
+#[derive(Debug, Clone)]
+pub struct DocCodeDriftRow {
+    pub doc_path: String,
+    pub code_target: String,
+    pub missing_symbol: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContradictionReport {
+    pub open: Vec<ContradictionRow>,
+    pub accepted: Vec<(ContradictionRow, String)>,
+    pub doc_code_drift: Vec<DocCodeDriftRow>,
 }
 
 fn detect_doc_code_drift(
@@ -194,6 +204,17 @@ pub fn cmd_contradictions(
     pre_vectors: Option<&HashMap<String, Vec<f32>>>,
     code_nodes: Option<&[CodeNode]>,
 ) -> std::io::Result<usize> {
+    let rep = cmd_contradictions_detailed(cfg, today, pre_scanned, pre_vectors, code_nodes)?;
+    Ok(rep.open.len() + rep.doc_code_drift.len())
+}
+
+pub fn cmd_contradictions_detailed(
+    cfg: &Config,
+    today: NaiveDate,
+    pre_scanned: Option<&ScanOutput>,
+    pre_vectors: Option<&HashMap<String, Vec<f32>>>,
+    code_nodes: Option<&[CodeNode]>,
+) -> std::io::Result<ContradictionReport> {
     let owned_scan;
     let (nodes, claims_by_path) = if let Some(ps) = pre_scanned {
         (&ps.0, &ps.2)
@@ -446,13 +467,27 @@ pub fn cmd_contradictions(
         }
     }
 
+    let traces = load_decision_traces(&cfg.traces_file);
+    let mut open_findings: Vec<ContradictionRow> = Vec::new();
+    let mut accepted_findings: Vec<(ContradictionRow, String)> = Vec::new();
+    for f in findings {
+        if let Some(tr_summary) =
+            match_decision_trace(&traces, &f.domain, &f.a, &f.b, &f.claim_a, &f.claim_b)
+        {
+            accepted_findings.push((f, tr_summary));
+        } else {
+            open_findings.push(f);
+        }
+    }
+
     let mut lines = vec![
         "# Cross-Document Contradiction & Numeric Drift Radar".to_string(),
         String::new(),
         format!("> Auto-scanned across active docs on {} by `braingraph` (unit-aware + context-gated).", today.format("%Y-%m-%d")),
         format!(
-            "> Candidate pairs surfaced: **{}** (mark stale docs `status: superseded` + `superseded_by` AND log resolved tensions in `{}`).",
-            findings.len(),
+            "> Open contradictions: **{}** · Trace-suppressed compromises: **{}** (mark stale docs `status: superseded` + `superseded_by` AND log resolved tensions in `{}`).",
+            open_findings.len(),
+            accepted_findings.len(),
             cfg.traces_rel
         ),
         String::new(),
@@ -460,14 +495,36 @@ pub fn cmd_contradictions(
         "|---|---|---|---|---|---|---:|".to_string(),
     ];
 
-    for f in &findings {
+    for f in &open_findings {
         lines.push(format!(
             "| **{}** | {} | `{}` | {} | `{}` (`{}`) | `{}` (`{}`) | {:.2} |",
             f.conf, f.domain, f.dim, f.ctx, f.a, f.claim_a, f.b, f.claim_b, f.sim
         ));
     }
-    if findings.is_empty() {
+    if open_findings.is_empty() {
         lines.push("| — | — | — | — | — | — | — |".to_string());
+    }
+
+    if !accepted_findings.is_empty() {
+        lines.extend([
+            String::new(),
+            "## Accepted Compromises (Explained by Decision Traces)".to_string(),
+            String::new(),
+            "| Domain | Dimension | Doc A (Claim) | Doc B (Claim) | Matched Trace |".to_string(),
+            "|---|---|---|---|---|".to_string(),
+        ]);
+        for (f, tr) in &accepted_findings {
+            lines.push(format!(
+                "| {} | `{}` | `{}` (`{}`) | `{}` (`{}`) | {} |",
+                f.domain,
+                f.dim,
+                f.a,
+                f.claim_a,
+                f.b,
+                f.claim_b,
+                tr.replace('|', "/")
+            ));
+        }
     }
 
     let doc_code_drift = code_nodes
@@ -492,5 +549,9 @@ pub fn cmd_contradictions(
 
     fs::create_dir_all(&cfg.output_dir)?;
     atomic_write(&cfg.contradictions_md_path(), &lines.join("\n"))?;
-    Ok(findings.len() + doc_code_drift.len())
+    Ok(ContradictionReport {
+        open: open_findings,
+        accepted: accepted_findings,
+        doc_code_drift,
+    })
 }

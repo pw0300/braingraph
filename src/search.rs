@@ -46,6 +46,7 @@ pub struct RecallResult {
     pub seed_count: usize,
     pub hits: Vec<RecallHit>,
     pub decision_traces: Vec<String>,
+    pub active_gaps: Vec<crate::diagnose::DiagnosticGap>,
 }
 
 pub fn sanitize_fts_query(query: &str) -> String {
@@ -334,10 +335,14 @@ pub fn cmd_recall(
         }
     }
 
+    let returned_paths: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
+    let active_gaps = crate::diagnose::load_active_gaps_for_paths(cfg, &returned_paths, 8);
+
     Ok(RecallResult {
         query: query.to_string(),
         seed_count,
         hits,
         decision_traces,
+        active_gaps,
     })
 }

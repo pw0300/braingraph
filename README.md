@@ -110,22 +110,24 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 }
 ```
 
-### Exposed MCP Tools (12 Built-In)
+### Exposed MCP Tools (14 Built-In)
 
 | Tool | Purpose |
 |---|---|
 | `bg_search` | Fast SQLite FTS5 BM25 keyword search (`doc`, `code`, or `all`) |
-| `bg_recall` | Supersession-aware HippoRAG PPR retrieval + L1.5 capsules + decision traces |
-| `bg_context` | Unified docs + code symbols + capsules + traces context bundle for a topic |
+| `bg_recall` | Supersession-aware HippoRAG PPR retrieval + L1.5 capsules + decision traces + `active_gaps` |
+| `bg_context` | Unified docs + code symbols + capsules + traces + `active_gaps` bundle for a topic |
 | `bg_explain` | Inspect a doc/code node's community, symbols, and edges by confidence |
 | `bg_path` | Shortest confidence-weighted path connecting any two doc or code nodes |
+| `bg_diagnose` | Closed-loop `Expected -> Actual -> Gap -> Fix` diagnostics report (Trace-suppressed) |
+| `bg_check_pr` | Git-diff scoped PR gate surfacing open gaps touching changed files or 1-hop links |
 | `bg_write_gate` | Mem0-style pre-write gate (`ADD` / `UPDATE` / `NOOP`) to prevent duplicate docs |
 | `bg_record_trace` | Atomically append an Ideal-vs-Compromise row to `decision-traces.md` |
 | `bg_remember` | Capture a crisp Markdown memory note and upsert SQLite FTS5 immediately |
 | `bg_forget` | Non-destructively mark a memory/doc `retired` or `superseded` + patch `graph.json` |
 | `bg_sync_tickets` | Sync Jira/Linear/GitHub/Generic tickets into `.braingraph/sources/` for 3-way drift detection |
 | `bg_health` | Doc/code/community counts, orphans, duplicate stems, and L1 budget checks |
-| `bg_refresh` | Re-scan docs + code and recompile FTS5, graph, contradictions, capsules, HTML |
+| `bg_refresh` | Re-scan docs + code and recompile FTS5, graph, contradictions, diagnosis, capsules, HTML |
 
 ---
 
@@ -148,6 +150,8 @@ braingraph setup <claude|cursor|vscode|print> [--write] [--global-bin] [--json]
 braingraph remember "<fact>" [--topic X] [--tag T]... [--json]
 braingraph forget <target> [--reason "..."] [--superseded-by X] [--json]
 braingraph sync <jira|linear|github|generic> [--file path.json] [--jql "..."] [--repo owner/repo] [--no-refresh] [--json]
+braingraph diagnose [--filter "..."] [--high-only] [--include-accepted] [--json]
+braingraph check-pr [--base main] [--fail-on-high] [--json]
 braingraph watch [--interval 3] [--once] [--skip-capsules] [--no-code]
 braingraph eval --suite benchmark.json [--json]
 braingraph mcp

@@ -46,6 +46,10 @@ pub struct BuildGraphResult {
     pub ticket_drift_holes: usize,
     #[serde(skip)]
     pub code_nodes_out: Vec<CodeNode>,
+    #[serde(skip)]
+    pub h1_holes_out: Vec<crate::topology::TopologicalHole>,
+    #[serde(skip)]
+    pub ticket_drift_out: Vec<crate::topology::TicketDriftHole>,
 }
 
 #[derive(Serialize)]
@@ -646,5 +650,7 @@ pub fn cmd_build_graph(
         h1_holes: topo.h1_holes.len(),
         ticket_drift_holes: topo.ticket_drift_holes.len(),
         code_nodes_out: sorted_code,
+        h1_holes_out: topo.h1_holes,
+        ticket_drift_out: topo.ticket_drift_holes,
     })
 }

@@ -2,6 +2,15 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Closed-Loop `Expected -> Actual -> Gap -> Fix` Diagnostics (`src/diagnose.rs`, `braingraph diagnose`, MCP `bg_diagnose`)**: unifies contradictions, Sheaf doc-code symbol drift, Homological $H_1$ cycles, 3-way ticket drift (`stale_doc_for_ticket` / `undocumented_ticket`), and supersession cycles into structured remediation cards written to `.braingraph/diagnostics.json` and `.braingraph/DIAGNOSIS.md`.
+- **Decision-Trace Suppression (`src/contradictions.rs`)**: cross-checks contradictions against `decision-traces.md`, moving explained compromises from `open` into `Accepted Compromises (Explained by Decision Traces)`.
+- **Auto-Attached `active_gaps` (`src/search.rs`, `src/topology.rs`)**: `cmd_recall` (`bg_recall`) and `cmd_context` (`bg_context`) automatically attach open `DiagnosticGap` items touching retrieved nodes.
+- **Git-Diff PR Gate (`braingraph check-pr --base main`, MCP `bg_check_pr`)**: scopes diagnostics to changed files + 1-hop `references_code` / `implements_ticket` neighbors with optional `--fail-on-high` exit code `2` for CI.
+- **Expanded stdio MCP Server**: now exposes **14** built-in tools (added `bg_diagnose` and `bg_check_pr`).
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

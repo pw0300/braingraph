@@ -2,6 +2,7 @@
 
 use crate::audit::cmd_audit;
 use crate::config::Config;
+use crate::diagnose::{cmd_check_pr, cmd_diagnose};
 use crate::memory_ops::{cmd_forget, cmd_remember};
 use crate::run_refresh;
 use crate::search::{cmd_recall, fts_bm25_search};
@@ -164,6 +165,28 @@ pub fn tool_definitions() -> Value {
                     "refresh": { "type": "boolean", "default": true, "description": "Re-run full graph + drift refresh after writing ticket snapshots" }
                 },
                 "required": ["provider"]
+            }
+        },
+        {
+            "name": "bg_diagnose",
+            "description": "Return closed-loop Expected -> Actual -> Gap -> Fix diagnostics across contradictions, Sheaf symbol drift, H1 holes, 3-way ticket drift, and supersession cycles.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filter": { "type": "string", "description": "Optional scope, file, or text substring filter" },
+                    "high_only": { "type": "boolean", "default": false, "description": "Return only HIGH severity gaps" },
+                    "include_accepted": { "type": "boolean", "default": false, "description": "Include contradictions suppressed by Decision Traces" }
+                }
+            }
+        },
+        {
+            "name": "bg_check_pr",
+            "description": "Git-diff scoped gap gate returning only open Expected->Actual->Gap->Fix items touching changed files or their 1-hop doc/ticket links.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": { "type": "string", "default": "main", "description": "Git base branch/ref for diff comparison" }
+                }
             }
         }
     ])
@@ -404,6 +427,32 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
                 },
                 today,
             ) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_diagnose" => {
+            let flt = args.get("filter").and_then(|v| v.as_str());
+            let high_only = args
+                .get("high_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let inc_acc = args
+                .get("include_accepted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match cmd_diagnose(cfg, flt, high_only, inc_acc) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_check_pr" => {
+            let base = args
+                .get("base")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or("main");
+            match cmd_check_pr(cfg, base) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }

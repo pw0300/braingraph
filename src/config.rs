@@ -235,6 +235,12 @@ impl Config {
     pub fn sources_dir(&self) -> PathBuf {
         self.output_dir.join("sources")
     }
+    pub fn diagnostics_json_path(&self) -> PathBuf {
+        self.output_dir.join("diagnostics.json")
+    }
+    pub fn diagnosis_md_path(&self) -> PathBuf {
+        self.output_dir.join("DIAGNOSIS.md")
+    }
 }
 
 #[derive(Debug, Serialize)]
