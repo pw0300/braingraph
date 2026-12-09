@@ -2,6 +2,19 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.3.0] - 2026-12-09
+
+### Added
+- **Augmented Forman-Ricci Curvature & Negative-Curvature Bridges** (`src/topology.rs`, `src/graph.rs`, `src/ppr.rs`): computes `FRC(e) = 4 - deg(u) - deg(v) + 3 * triangles(e)` for every graph edge, surfaces top structural bottlenecks (`FRC < 0`) in `HUBS.md`, and applies bounded curvature modulation inside HippoRAG PPR propagation while keeping `supersedes` weights untouched.
+- **Homological Doc <-> Code $H_1$ Holes** (`src/topology.rs`, `src/graph.rs`): detects unfilled 4-cycles (`DocA -> CodeB <-> CodeC <- DocD`) where coupled modules have unlinked active specs, surfacing documentation gaps in `HUBS.md` and `graph.json`.
+- **Archival Hysteresis Guard** (`src/audit.rs`): requires `(today - date) > 60 days` and `access_count == 0` alongside `decay_score < 25` before flagging a doc as stale.
+- **Day-1 Table-Stakes Ergonomics** (`src/memory_ops.rs`, `src/setup.rs`, `src/main.rs`, `src/mcp.rs`):
+  - `braingraph remember "<fact>" [--topic X] [--tag T]` + MCP `bg_remember` (atomic Markdown capture + immediate SQLite FTS5 upsert, idempotent dedup).
+  - `braingraph forget <target> [--reason R] [--superseded-by X]` + MCP `bg_forget` (non-destructive `retired`/`superseded` lifecycle transition + immediate `graph.json` status patch).
+  - `braingraph setup <claude|cursor|vscode|print> [--write] [--global-bin]` (one-command non-destructive JSON config generator/merger).
+  - `braingraph watch [--interval 3] [--once]` (lightweight docs+code file-change auto-refresh daemon).
+  - Expanded stdio MCP server from `9` to `11` built-in tools.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

@@ -121,6 +121,7 @@ pub fn extract_git_co_change_edges(
             relation: "co_change".to_string(),
             weight: Some((clipped * 1000.0).round() / 1000.0),
             confidence: "INFERRED".to_string(),
+            curvature: None,
         });
         if edges.len() >= MAX_EDGES {
             break;

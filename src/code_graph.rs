@@ -441,6 +441,7 @@ pub fn scan_code_graph(
                         relation: "imports".to_string(),
                         weight: Some(1.0),
                         confidence: "EXTRACTED".to_string(),
+                        curvature: None,
                     });
                 }
             }
@@ -470,6 +471,7 @@ pub fn scan_code_graph(
                         relation: "references_code".to_string(),
                         weight: Some(0.65),
                         confidence: "INFERRED".to_string(),
+                        curvature: None,
                     });
                     if let Some(cn) = nodes_by_rel.get_mut(&tgt) {
                         cn.inbound_count += 1;

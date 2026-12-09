@@ -48,6 +48,8 @@ pub struct GraphFileEdge {
     #[serde(default = "default_conf")]
     pub confidence: String,
     pub weight: Option<f64>,
+    #[serde(default)]
+    pub curvature: Option<i64>,
 }
 
 fn default_rel() -> String {
@@ -143,23 +145,38 @@ pub fn personalized_pagerank(
                     .push((e.source.as_str(), w));
             }
             "imports" => {
+                let cm = match e.curvature {
+                    Some(c) if c <= -4 => 1.12,
+                    Some(c) if c >= 6 => 0.88,
+                    _ => 1.0,
+                };
                 adj.entry(e.source.as_str())
                     .or_default()
-                    .push((e.target.as_str(), 0.55));
+                    .push((e.target.as_str(), 0.55 * cm));
                 adj.entry(e.target.as_str())
                     .or_default()
-                    .push((e.source.as_str(), 0.25));
+                    .push((e.source.as_str(), 0.25 * cm));
             }
             "references_code" => {
+                let cm = match e.curvature {
+                    Some(c) if c <= -4 => 1.12,
+                    Some(c) if c >= 6 => 0.88,
+                    _ => 1.0,
+                };
                 adj.entry(e.source.as_str())
                     .or_default()
-                    .push((e.target.as_str(), 0.30));
+                    .push((e.target.as_str(), 0.30 * cm));
                 adj.entry(e.target.as_str())
                     .or_default()
-                    .push((e.source.as_str(), 0.20));
+                    .push((e.source.as_str(), 0.20 * cm));
             }
             "co_change" => {
-                let w = 0.45 * e.weight.unwrap_or(0.5);
+                let cm = match e.curvature {
+                    Some(c) if c <= -4 => 1.12,
+                    Some(c) if c >= 6 => 0.88,
+                    _ => 1.0,
+                };
+                let w = 0.45 * e.weight.unwrap_or(0.5) * cm;
                 adj.entry(e.source.as_str())
                     .or_default()
                     .push((e.target.as_str(), w));
@@ -168,12 +185,17 @@ pub fn personalized_pagerank(
                     .push((e.source.as_str(), w));
             }
             _ => {
+                let cm = match e.curvature {
+                    Some(c) if c <= -4 => 1.12,
+                    Some(c) if c >= 6 => 0.88,
+                    _ => 1.0,
+                };
                 adj.entry(e.source.as_str())
                     .or_default()
-                    .push((e.target.as_str(), 1.0));
+                    .push((e.target.as_str(), 1.0 * cm));
                 adj.entry(e.target.as_str())
                     .or_default()
-                    .push((e.source.as_str(), 0.45));
+                    .push((e.source.as_str(), 0.45 * cm));
             }
         }
     }

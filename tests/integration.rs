@@ -4,11 +4,16 @@ use braingraph::eval::cmd_eval;
 use braingraph::hypergraph::extract_git_co_change_edges;
 use braingraph::lint::run_lint;
 use braingraph::mcp::handle_jsonrpc_value;
-use braingraph::ppr::{apply_lateral_inhibition, GraphFileEdge};
+use braingraph::memory_ops::{cmd_forget, cmd_remember};
+use braingraph::ppr::{apply_lateral_inhibition, GraphFileEdge, GraphFileNode};
 use braingraph::run_refresh;
 use braingraph::scanner::compute_decay_score;
 use braingraph::search::{cmd_recall, fts_bm25_search};
-use braingraph::topology::{cmd_context, cmd_explain, cmd_path, cmd_render_html};
+use braingraph::setup::cmd_setup;
+use braingraph::topology::{
+    cmd_context, cmd_explain, cmd_path, cmd_render_html, compute_forman_ricci,
+    detect_h1_doc_code_holes,
+};
 use braingraph::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::NaiveDate;
 use serde_json::json;
@@ -174,7 +179,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     )
     .unwrap();
     let tools = list_rpc["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 9);
+    assert_eq!(tools.len(), 11);
 
     let health_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bg_health", "arguments": {}}})).unwrap();
     let txt = health_rpc["result"]["content"][0]["text"].as_str().unwrap();
@@ -236,6 +241,7 @@ fn test_bio_math_hypergraph_fsrs_inhibition_sheaf_and_cycles() {
         relation: "links_to".to_string(),
         confidence: "EXTRACTED".to_string(),
         weight: Some(1.0),
+        curvature: None,
     }];
     let div = apply_lateral_inhibition(ranked, &edges, 2, 0.35);
     assert_eq!(div[0].0, "a.md");
@@ -310,6 +316,146 @@ fn test_bio_math_hypergraph_fsrs_inhibition_sheaf_and_cycles() {
     .unwrap();
     let lint_res = run_lint(&cfg);
     assert_eq!(lint_res.supersession_cycles.len(), 1);
+}
+
+#[test]
+fn test_v03_topology_and_day1_ergonomics() {
+    // 1. Forman-Ricci Curvature: bridge between two triangles gets FRC < 0
+    let mk_edge = |s: &str, t: &str, rel: &str| GraphFileEdge {
+        source: s.to_string(),
+        target: t.to_string(),
+        relation: rel.to_string(),
+        confidence: "EXTRACTED".to_string(),
+        weight: Some(1.0),
+        curvature: None,
+    };
+    let frc_edges = vec![
+        mk_edge("a", "a1", "links_to"),
+        mk_edge("a", "a2", "links_to"),
+        mk_edge("a1", "a2", "links_to"),
+        mk_edge("b", "b1", "links_to"),
+        mk_edge("b", "b2", "links_to"),
+        mk_edge("b1", "b2", "links_to"),
+        mk_edge("a", "b", "links_to"),
+    ];
+    let (curvs, bridges) = compute_forman_ricci(&frc_edges);
+    assert!(curvs[&("a".to_string(), "b".to_string())] < 0);
+    assert!(bridges
+        .iter()
+        .any(|br| br.source == "a" && br.target == "b" && br.frc < 0));
+
+    // 2. Homological H1 Doc <-> Code holes
+    let mk_node = |p: &str, kind: &str| GraphFileNode {
+        path: p.to_string(),
+        kind: kind.to_string(),
+        category: "specs".to_string(),
+        lang: None,
+        status: "active".to_string(),
+        decay_score: 80.0,
+        title: p.to_string(),
+        inbound: 0,
+        outbound: 0,
+        symbols: Vec::new(),
+    };
+    let h1_nodes = vec![
+        mk_node("docs/a.md", "doc"),
+        mk_node("docs/d.md", "doc"),
+        mk_node("src/b.rs", "code"),
+        mk_node("src/c.rs", "code"),
+    ];
+    let h1_edges = vec![
+        mk_edge("docs/a.md", "src/b.rs", "references_code"),
+        mk_edge("src/b.rs", "src/c.rs", "imports"),
+        mk_edge("docs/d.md", "src/c.rs", "references_code"),
+    ];
+    let holes = detect_h1_doc_code_holes(&h1_nodes, &h1_edges);
+    assert_eq!(holes.len(), 1);
+
+    let mut closed_edges = h1_edges;
+    closed_edges.push(mk_edge("docs/a.md", "docs/d.md", "links_to"));
+    assert!(detect_h1_doc_code_holes(&h1_nodes, &closed_edges).is_empty());
+
+    // 3. Day-1 remember, forget, setup, and MCP tools
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs")).unwrap();
+    let cfg = Config::load(root).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    run_refresh(&cfg, false, false, today).unwrap();
+
+    let r1 = cmd_remember(
+        &cfg,
+        "Rate limiter uses token bucket 120 rpm in API gateway",
+        Some("Rate Limiter"),
+        &["gateway".to_string()],
+        today,
+    )
+    .unwrap();
+    assert_eq!(r1.status, "created");
+    assert!(r1.fts_updated);
+
+    let hits = fts_bm25_search(&cfg.cache_db_path(), "bucket", 5, Some("doc")).unwrap();
+    assert!(hits.iter().any(|h| h.path == r1.path));
+
+    let r2 = cmd_remember(
+        &cfg,
+        "Rate limiter uses token bucket 120 rpm in API gateway",
+        Some("Rate Limiter"),
+        &[],
+        today,
+    )
+    .unwrap();
+    assert_eq!(r2.status, "noop");
+
+    let fg = cmd_forget(&cfg, &r1.path, "Migrated to adaptive quota", None, today).unwrap();
+    assert_eq!(fg.status, "updated");
+    assert_eq!(fg.new_status, "retired");
+
+    // 4. One-command setup preserves existing sibling MCP servers
+    fs::write(
+        root.join(".mcp.json"),
+        r#"{"mcpServers":{"other":{"command":"other-bin"}}}"#,
+    )
+    .unwrap();
+    let setup_res = cmd_setup(root, "claude", true, true).unwrap();
+    assert!(setup_res.written);
+    let mcp_cfg: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join(".mcp.json")).unwrap()).unwrap();
+    assert!(mcp_cfg["mcpServers"]["other"].is_object());
+    assert_eq!(mcp_cfg["mcpServers"]["braingraph"]["command"], "braingraph");
+
+    // 5. MCP bg_remember & bg_forget
+    let rem_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "bg_remember",
+                "arguments": {"fact": "Cache TTL is 300 seconds for session tokens", "topic": "Cache TTL"}
+            }
+        }),
+    )
+    .unwrap();
+    let rem_txt = rem_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(rem_txt.contains("\"status\": \"created\""));
+
+    let fgt_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "bg_forget",
+                "arguments": {"target": "cache-ttl", "reason": "Moved to sliding expiry"}
+            }
+        }),
+    )
+    .unwrap();
+    let fgt_txt = fgt_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(fgt_txt.contains("\"new_status\": \"retired\""));
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) {

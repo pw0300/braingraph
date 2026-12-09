@@ -38,6 +38,8 @@ pub struct BuildGraphResult {
     pub confidence_counts: ConfidenceCounts,
     pub orphans: usize,
     pub disconnected_orphans: usize,
+    pub bottleneck_bridges: usize,
+    pub h1_holes: usize,
     #[serde(skip)]
     pub code_nodes_out: Vec<CodeNode>,
 }
@@ -59,6 +61,8 @@ struct GraphStatsJson {
     orphans: usize,
     disconnected_orphans: usize,
     superseded_edges: usize,
+    bottleneck_bridges: usize,
+    h1_holes: usize,
 }
 
 #[derive(Serialize)]
@@ -145,6 +149,7 @@ pub fn cmd_build_graph(
             relation: "hebbian_co".to_string(),
             weight: Some((w * 1000.0).round() / 1000.0),
             confidence: "INFERRED".to_string(),
+            curvature: None,
         });
     }
 
@@ -288,9 +293,16 @@ pub fn cmd_build_graph(
             relation: e.relation.clone(),
             confidence: e.confidence.clone(),
             weight: e.weight,
+            curvature: None,
         })
         .collect();
     let topo = analyze_topology(&topo_nodes, &topo_edges);
+    for e in &mut all_edges {
+        e.curvature = topo
+            .edge_curvatures
+            .get(&(e.source.clone(), e.target.clone()))
+            .copied();
+    }
 
     let doc_count = sorted_nodes.len();
     let code_count = sorted_code.len();
@@ -359,6 +371,8 @@ pub fn cmd_build_graph(
             orphans: editorial_orphans,
             disconnected_orphans,
             superseded_edges,
+            bottleneck_bridges: topo.curvature_bridges.len(),
+            h1_holes: topo.h1_holes.len(),
         },
         nodes: json_nodes,
         edges: all_edges.clone(),
@@ -388,7 +402,7 @@ pub fn cmd_build_graph(
         String::new(),
         format!("> Auto-compiled by `braingraph` on {}.", today.format("%Y-%m-%d")),
         format!(
-            "> Nodes: **{}** (docs `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, co_change `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`)",
+            "> Nodes: **{}** (docs `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, co_change `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`) · Forman-Ricci bottlenecks `{}` · H1 holes `{}`",
             total_nodes,
             doc_count,
             code_count,
@@ -402,7 +416,9 @@ pub fn cmd_build_graph(
             hebbian_edges.len(),
             conf_extracted,
             conf_inferred,
-            conf_ambiguous
+            conf_ambiguous,
+            topo.curvature_bridges.len(),
+            topo.h1_holes.len()
         ),
         String::new(),
         "## Top Knowledge Hubs".to_string(),
@@ -469,6 +485,42 @@ pub fn cmd_build_graph(
         ));
     }
 
+    lines.extend([
+        String::new(),
+        "## Load-Bearing Bridges (Forman-Ricci Curvature < 0)".to_string(),
+        String::new(),
+    ]);
+    if topo.curvature_bridges.is_empty() {
+        lines.push("_No negative-curvature bottleneck bridges found._".to_string());
+    } else {
+        lines.push("| FRC | Triangles | Confidence | Relation | Source | Target |".to_string());
+        lines.push("|---:|---:|---|---|---|---|".to_string());
+        for cb in &topo.curvature_bridges {
+            lines.push(format!(
+                "| {} | {} | `{}` | `{}` | `{}` | `{}` |",
+                cb.frc, cb.triangles, cb.confidence, cb.relation, cb.source, cb.target
+            ));
+        }
+    }
+
+    lines.extend([
+        String::new(),
+        "## Topological H1 Holes (Undocumented Cross-Module Couplings)".to_string(),
+        String::new(),
+    ]);
+    if topo.h1_holes.is_empty() {
+        lines.push("_No open Doc <-> Code H1 cycles detected._".to_string());
+    } else {
+        lines.push("| Doc A | Code B | Code C | Doc D | Code Edge |".to_string());
+        lines.push("|---|---|---|---|---|".to_string());
+        for h in &topo.h1_holes {
+            lines.push(format!(
+                "| `{}` | `{}` | `{}` | `{}` | `{}` |",
+                h.doc_a, h.code_b, h.code_c, h.doc_d, h.code_relation
+            ));
+        }
+    }
+
     if !sorted_code.is_empty() {
         let mut code_hubs: Vec<&CodeNode> = sorted_code.iter().collect();
         code_hubs.sort_by(|a, b| {
@@ -522,6 +574,8 @@ pub fn cmd_build_graph(
         },
         orphans: editorial_orphans,
         disconnected_orphans,
+        bottleneck_bridges: topo.curvature_bridges.len(),
+        h1_holes: topo.h1_holes.len(),
         code_nodes_out: sorted_code,
     })
 }

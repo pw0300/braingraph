@@ -21,13 +21,15 @@ Most AI memory tools solve the wrong half of the problem for engineering teams:
 | **Graphify** | Code AST + HTML | Code + docs | No | No | No | Python + LLM synthesis |
 | **BrainGraph** | **Git Markdown + SQLite FTS5** | **Yes (docs + code)** | **Yes (0.85x PPR redirect)** | **Yes (unit-aware)** | **Yes (`bg_record_trace`)** | **None (1 Rust binary)** |
 
-### Five Concrete Capabilities Behind BrainGraph (v0.2.0)
+### Core Capabilities (v0.3.0)
 
 1. **Supersession Traps (`v1` vs. `v2` Spec Poisoning) & DAG Lint:** Legacy `v1` specs repeat old keywords heavily, causing naive BM25/vector search to feed deprecated architecture to your coding agent. BrainGraph pre-redirects `0.85` of seed mass across `superseded_by` edges onto canonical targets, attenuates `superseded` nodes (`0.15x`), and validates via 3-color DFS in `braingraph lint` that supersession chains contain zero cycles.
 2. **Unified Docs <-> Code Context + Git Commit Hypergraphs:** Extracts symbols (`fn`, `struct`, `class`, `def`, `function`, `interface`) and imports across Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell, linking Markdown references (`INFERRED`), AST imports (`EXTRACTED`), and `git log` commit co-changes ($1/(|e|-1)$ weighted hyperedges with homeostatic downscaling).
-3. **Decision Traces (Ideal vs. Real-Life Compromise):** Facts change; why you shipped a pragmatic workaround disappears. BrainGraph gives agents `bg_record_trace` so they record *Ideal Claim -> Contradicting Fact -> Compromise Shipped -> Re-eval Trigger* alongside architectural links.
-4. **Unit-Aware Contradiction + Sheaf Doc <-> Code Drift Radar:** Surfaces numeric drift (`$49` vs. `$79`, `14 days` vs. `30 days`, `%`, scope counts) across active docs with shared sentence context — plus **Doc <-> Code symbol drift** when a spec cites a removed `` `symbol()` `` — while skipping heading numbers (`### 2.2`) and `superseded` specs.
-5. **FSRS Dual-Strength Decay, Synaptic Tagging & Cortical Lateral Inhibition:** Models spaced durability ($R(t) = (1 + t/(9 S_{\text{eff}}))^{-1}$), attenuates uncaptured raw notes past `14` days, packs Information-Bottleneck `Signal:` lines into 25-line capsules, and prevents sibling-draft crowding with `--diverse` / `diverse` recall.
+3. **Forman-Ricci Curvature, $H_1$ Doc <-> Code Holes & Archival Hysteresis:** Computes Augmented Forman-Ricci curvature ($4 - \deg(u) - \deg(v) + 3\triangle(e)$) to pinpoint structural bottleneck bridges (`FRC < 0`), detects unfilled 4-cycle Doc <-> Code $H_1$ holes where coupled modules lack linked specs, and prevents premature archival churn with a 60-day zero-access hysteresis guard.
+4. **Decision Traces (Ideal vs. Real-Life Compromise):** Facts change; why you shipped a pragmatic workaround disappears. BrainGraph gives agents `bg_record_trace` so they record *Ideal Claim -> Contradicting Fact -> Compromise Shipped -> Re-eval Trigger* alongside architectural links.
+5. **Unit-Aware Contradiction + Sheaf Doc <-> Code Drift Radar:** Surfaces numeric drift (`$49` vs. `$79`, `14 days` vs. `30 days`, `%`, scope counts) across active docs with shared sentence context — plus **Doc <-> Code symbol drift** when a spec cites a removed `` `symbol()` `` — while skipping heading numbers (`### 2.2`) and `superseded` specs.
+6. **FSRS Dual-Strength Decay, Synaptic Tagging & Cortical Lateral Inhibition:** Models spaced durability ($R(t) = (1 + t/(9 S_{\text{eff}}))^{-1}$), attenuates uncaptured raw notes past `14` days, packs Information-Bottleneck `Signal:` lines into 25-line capsules, and prevents sibling-draft crowding with `--diverse` / `diverse` recall.
+7. **Day-1 Agent Ergonomics (`remember`, `forget`, `setup`, `watch`):** Capture atomic facts directly into Markdown + FTS5 (`braingraph remember` / `bg_remember`), non-destructively retire stale specs (`braingraph forget` / `bg_forget`), merge IDE configs in one command (`braingraph setup claude --write`), and auto-refresh on file edits (`braingraph watch`).
 
 ---
 
@@ -42,7 +44,7 @@ flowchart LR
     FTS --> Recall["HippoRAG PPR Recall + Supersession Redirect"]
     CodeG --> Graph["Unified graph.json + Label-Propagation Communities + graph.html"]
     Graph --> Recall
-    Recall --> MCP["Built-in stdio MCP Server (9 tools)"]
+    Recall --> MCP["Built-in stdio MCP Server (11 tools)"]
     Traces["Decision Traces + Write Gate"] --> MCP
 ```
 
@@ -78,13 +80,15 @@ cargo build --release
 # binary at target/release/braingraph (or braingraph.exe on Windows)
 ```
 
-### 2. Initialize & Index Any Repository
+### 2. Initialize, Wire Your IDE & Index Any Repository
 
 ```bash
 cd /path/to/your-project
-braingraph init       # optional: creates braingraph.toml + docs/decision-traces.md
-braingraph refresh    # builds FTS5 index, graph.json, HUBS.md, contradictions.md, capsules, graph.html
-braingraph lint       # checks broken [[wikilinks]] & relative .md links
+braingraph init                  # optional: creates braingraph.toml + docs/decision-traces.md
+braingraph setup claude --write  # writes/merges .mcp.json (or `cursor` / `vscode` / `print`)
+braingraph refresh               # builds FTS5 index, graph.json, HUBS.md, contradictions.md, capsules, graph.html
+braingraph remember "PostgreSQL connection pool max is 32 in prod" --topic "db-pool"
+braingraph watch                 # keeps FTS5 + graph fresh on file changes
 ```
 
 Open `.braingraph/graph.html` directly in any browser to explore communities, code symbols, and `EXTRACTED` / `INFERRED` / `AMBIGUOUS` edges offline.
@@ -106,7 +110,7 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 }
 ```
 
-### Exposed MCP Tools (9 Built-In)
+### Exposed MCP Tools (11 Built-In)
 
 | Tool | Purpose |
 |---|---|
@@ -117,6 +121,8 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 | `bg_path` | Shortest confidence-weighted path connecting any two doc or code nodes |
 | `bg_write_gate` | Mem0-style pre-write gate (`ADD` / `UPDATE` / `NOOP`) to prevent duplicate docs |
 | `bg_record_trace` | Atomically append an Ideal-vs-Compromise row to `decision-traces.md` |
+| `bg_remember` | Capture a crisp Markdown memory note and upsert SQLite FTS5 immediately |
+| `bg_forget` | Non-destructively mark a memory/doc `retired` or `superseded` + patch `graph.json` |
 | `bg_health` | Doc/code/community counts, orphans, duplicate stems, and L1 budget checks |
 | `bg_refresh` | Re-scan docs + code and recompile FTS5, graph, contradictions, capsules, HTML |
 
@@ -137,6 +143,10 @@ braingraph write-gate "<topic>" [--summary "..."] [--json]
 braingraph lint [--verbose] [--json]
 braingraph audit [--binaries] [--json]
 braingraph render-html [--out path/to/graph.html]
+braingraph setup <claude|cursor|vscode|print> [--write] [--global-bin] [--json]
+braingraph remember "<fact>" [--topic X] [--tag T]... [--json]
+braingraph forget <target> [--reason "..."] [--superseded-by X] [--json]
+braingraph watch [--interval 3] [--once] [--skip-capsules] [--no-code]
 braingraph eval --suite benchmark.json [--json]
 braingraph mcp
 ```
@@ -160,11 +170,11 @@ stopwords = []
 
 ---
 
-## Current v0.1 Scope & Roadmap
+## Scope & Roadmap
 
-- **Current parser:** Lightweight regex extraction for Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell keeps the binary self-contained with fast incremental builds. Full `tree-sitter` AST parsing is planned for v0.3.
+- **Current parser:** Lightweight regex extraction for Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell keeps the binary self-contained with fast incremental builds. Full `tree-sitter` AST parsing is planned next.
 - **Embeddings:** Embedded FTS5 BM25 + HippoRAG graph diffusion runs 100% standalone; optional sqlite-vec semantic kNN enrichment activates automatically when `qmd_db` is configured.
-- **Built-in file watcher & Effective Resistance:** Planned `braingraph watch` daemon mode and multi-path effective resistance ($R_{\text{eff}}$) bridge scoring for v0.3.
+- **Topology & Memory Mechanics:** Includes Forman-Ricci curvature bottleneck detection, Homological Doc <-> Code $H_1$ holes, 60-day archival hysteresis, and built-in `braingraph watch` / `setup` / `remember` / `forget`. Effective resistance ($R_{\text{eff}}$) multi-path bridge scoring is planned for v0.4.
 
 ---
 

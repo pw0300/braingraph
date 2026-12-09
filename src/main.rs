@@ -3,8 +3,10 @@ use braingraph::config::{cmd_init, Config};
 use braingraph::eval::cmd_eval;
 use braingraph::lint::run_lint;
 use braingraph::mcp::serve_stdio;
+use braingraph::memory_ops::{cmd_forget, cmd_remember};
 use braingraph::run_refresh;
 use braingraph::search::{cmd_recall, fts_bm25_search};
+use braingraph::setup::cmd_setup;
 use braingraph::topology::{cmd_context, cmd_explain, cmd_path, cmd_render_html};
 use braingraph::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::Local;
@@ -131,6 +133,48 @@ enum Command {
     },
     /// Start built-in stdio MCP (Model Context Protocol) JSON-RPC server
     Mcp,
+    /// Save an atomic Markdown memory note + immediately upsert SQLite FTS5
+    Remember {
+        fact: String,
+        #[arg(long)]
+        topic: Option<String>,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Retire or supersede a memory/doc non-destructively and update graph.json
+    Forget {
+        target: String,
+        #[arg(long, default_value = "")]
+        reason: String,
+        #[arg(long)]
+        superseded_by: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Generate or merge MCP config for Claude Code, Cursor, VS Code, or stdout
+    Setup {
+        #[arg(default_value = "print")]
+        client: String,
+        #[arg(long)]
+        write: bool,
+        #[arg(long)]
+        global_bin: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Watch docs + code directories and auto-refresh when files change
+    Watch {
+        #[arg(long, default_value_t = 3)]
+        interval: u64,
+        #[arg(long)]
+        once: bool,
+        #[arg(long)]
+        skip_capsules: bool,
+        #[arg(long)]
+        no_code: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -152,6 +196,52 @@ enum TraceCmd {
     },
 }
 
+fn watch_fingerprint(cfg: &Config) -> (usize, u64) {
+    let mut count = 0usize;
+    let mut max_mtime = 0u64;
+    let out_canon = cfg.output_dir.clone();
+    let code_exts = ["py", "rs", "ts", "tsx", "js", "jsx", "go", "ps1", "sh"];
+    for dir in cfg.docs_dirs.iter().chain(cfg.code_dirs.iter()) {
+        if !dir.is_dir() {
+            continue;
+        }
+        for e in walkdir::WalkDir::new(dir)
+            .into_iter()
+            .filter_entry(|d| {
+                d.depth() == 0
+                    || !d.file_type().is_dir()
+                    || (d.path() != out_canon
+                        && !cfg
+                            .exclude_dirs
+                            .contains(d.file_name().to_string_lossy().as_ref()))
+            })
+            .flatten()
+        {
+            if !e.file_type().is_file() {
+                continue;
+            }
+            let ext = e
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(str::to_lowercase)
+                .unwrap_or_default();
+            if ext != "md" && !code_exts.contains(&ext.as_str()) {
+                continue;
+            }
+            count += 1;
+            if let Ok(meta) = e.metadata() {
+                if let Ok(mt) = meta.modified() {
+                    if let Ok(secs) = mt.duration_since(std::time::UNIX_EPOCH) {
+                        max_mtime = max_mtime.max(secs.as_secs());
+                    }
+                }
+            }
+        }
+    }
+    (count, max_mtime)
+}
+
 fn die<T: std::fmt::Display>(msg: T) -> ! {
     eprintln!("braingraph error: {}", msg);
     process::exit(1);
@@ -167,6 +257,25 @@ fn main() {
     if let Command::Init { force } = &cli.cmd {
         let res = cmd_init(&root, *force).unwrap_or_else(|e| die(e));
         println!("{}", serde_json::to_string_pretty(&res).unwrap());
+        return;
+    }
+    if let Command::Setup {
+        client,
+        write,
+        global_bin,
+        json,
+    } = &cli.cmd
+    {
+        let res = cmd_setup(&root, client, *write, *global_bin).unwrap_or_else(|e| die(e));
+        if *json || !res.written {
+            println!("{}", serde_json::to_string_pretty(&res).unwrap());
+        } else {
+            println!(
+                "configured `{}` MCP entry -> {}",
+                res.client,
+                res.target_file.as_deref().unwrap_or("")
+            );
+        }
         return;
     }
 
@@ -187,7 +296,7 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
                 println!(
-                    "refresh ({:.2}s): nodes={} (docs={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), contradictions={}, html_nodes={}",
+                    "refresh ({:.2}s): nodes={} (docs={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), bridges={}, h1_holes={}, contradictions={}, html_nodes={}",
                     res.elapsed_s,
                     res.build_graph.nodes,
                     res.build_graph.doc_nodes,
@@ -197,6 +306,8 @@ fn main() {
                     res.build_graph.confidence_counts.extracted,
                     res.build_graph.confidence_counts.inferred,
                     res.build_graph.confidence_counts.ambiguous,
+                    res.build_graph.bottleneck_bridges,
+                    res.build_graph.h1_holes,
                     res.contradictions_candidates,
                     res.html_nodes
                 );
@@ -458,6 +569,77 @@ fn main() {
         Command::Mcp => {
             if let Err(e) = serve_stdio(&cfg) {
                 die(e);
+            }
+        }
+        Command::Remember {
+            fact,
+            topic,
+            tags,
+            json,
+        } => {
+            let res = cmd_remember(&cfg, &fact, topic.as_deref(), &tags, today)
+                .unwrap_or_else(|e| die(e));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            } else {
+                println!(
+                    "{}: {} (fts_updated={})",
+                    res.status, res.path, res.fts_updated
+                );
+            }
+        }
+        Command::Forget {
+            target,
+            reason,
+            superseded_by,
+            json,
+        } => {
+            let res = cmd_forget(&cfg, &target, &reason, superseded_by.as_deref(), today)
+                .unwrap_or_else(|e| die(e));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            } else {
+                println!(
+                    "{}: {} -> status={} (graph_updated={})",
+                    res.status, res.path, res.new_status, res.graph_updated
+                );
+            }
+        }
+        Command::Setup { .. } => unreachable!(),
+        Command::Watch {
+            interval,
+            once,
+            skip_capsules,
+            no_code,
+        } => {
+            let mut last_fp = watch_fingerprint(&cfg);
+            let res = run_refresh(&cfg, skip_capsules, !no_code, today).unwrap_or_else(|e| die(e));
+            println!(
+                "watch refreshed in {:.2}s (nodes={}, edges={}, bridges={}, h1_holes={})",
+                res.elapsed_s,
+                res.build_graph.nodes,
+                res.build_graph.edges,
+                res.build_graph.bottleneck_bridges,
+                res.build_graph.h1_holes
+            );
+            if once {
+                return;
+            }
+            let sleep_dur = std::time::Duration::from_secs(interval.max(1));
+            loop {
+                std::thread::sleep(sleep_dur);
+                let fp = watch_fingerprint(&cfg);
+                if fp != last_fp {
+                    last_fp = fp;
+                    let cur_day = Local::now().date_naive();
+                    match run_refresh(&cfg, skip_capsules, !no_code, cur_day) {
+                        Ok(r) => println!(
+                            "watch refreshed in {:.2}s (nodes={}, edges={})",
+                            r.elapsed_s, r.build_graph.nodes, r.build_graph.edges
+                        ),
+                        Err(e) => eprintln!("watch refresh error: {}", e),
+                    }
+                }
             }
         }
     }

@@ -2,6 +2,7 @@
 
 use crate::audit::cmd_audit;
 use crate::config::Config;
+use crate::memory_ops::{cmd_forget, cmd_remember};
 use crate::run_refresh;
 use crate::search::{cmd_recall, fts_bm25_search};
 use crate::topology::{cmd_context, cmd_explain, cmd_path};
@@ -115,6 +116,36 @@ pub fn tool_definitions() -> Value {
                 "properties": {
                     "include_code": { "type": "boolean", "default": true }
                 }
+            }
+        },
+        {
+            "name": "bg_remember",
+            "description": "Write or append an atomic Markdown memory note and upsert SQLite FTS5 immediately (zero LLM cost, idempotent dedup).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "fact": { "type": "string", "description": "Concrete decision, constraint, or fact to remember" },
+                    "topic": { "type": "string", "description": "Optional short topic/filename heading" },
+                    "tags": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Optional frontmatter tags"
+                    }
+                },
+                "required": ["fact"]
+            }
+        },
+        {
+            "name": "bg_forget",
+            "description": "Non-destructively retire or supersede an outdated memory/doc and patch graph.json status immediately.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Relative path, filename stem, or substring identifying the doc" },
+                    "reason": { "type": "string", "description": "Why this memory is retired or superseded" },
+                    "superseded_by": { "type": "string", "description": "Optional replacement [[wikilink]] or relative path" }
+                },
+                "required": ["target"]
             }
         }
     ])
@@ -300,6 +331,32 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
             match run_refresh(cfg, false, inc_code, today) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e.to_string()),
+            }
+        }
+        "bg_remember" => {
+            let fact = s_arg(args, "fact");
+            let topic = args.get("topic").and_then(|v| v.as_str());
+            let tags: Vec<String> = args
+                .get("tags")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match cmd_remember(cfg, fact, topic, &tags, today) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_forget" => {
+            let target = s_arg(args, "target");
+            let reason = s_arg(args, "reason");
+            let superseded_by = args.get("superseded_by").and_then(|v| v.as_str());
+            match cmd_forget(cfg, target, reason, superseded_by, today) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
             }
         }
         _ => err_tool(id, format!("Unknown tool: {}", name)),

@@ -166,7 +166,11 @@ pub fn cmd_audit(
     let mut stale: Vec<StaleCandidate> = nodes
         .iter()
         .filter(|n| {
-            n.status == "active" && n.decay_score < 25.0 && is_actionable_orphan_candidate(n)
+            n.status == "active"
+                && n.decay_score < 25.0
+                && (today - n.date).num_days() > 60
+                && n.access_count == 0
+                && is_actionable_orphan_candidate(n)
         })
         .map(|n| StaleCandidate {
             path: n.rel_path.clone(),

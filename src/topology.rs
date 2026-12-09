@@ -43,10 +43,195 @@ pub struct BridgeEdge {
     pub bridge_kind: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CurvatureBridge {
+    pub source: String,
+    pub target: String,
+    pub relation: String,
+    pub confidence: String,
+    pub frc: i64,
+    pub triangles: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct TopologicalHole {
+    pub doc_a: String,
+    pub code_b: String,
+    pub code_c: String,
+    pub doc_d: String,
+    pub code_relation: String,
+}
+
+pub type FormanRicciResult = (HashMap<(String, String), i64>, Vec<CurvatureBridge>);
+
 pub struct TopologyReport {
     pub communities: Vec<CommunitySummary>,
     pub node_to_comm: HashMap<String, usize>,
     pub bridges: Vec<BridgeEdge>,
+    pub edge_curvatures: HashMap<(String, String), i64>,
+    pub curvature_bridges: Vec<CurvatureBridge>,
+    pub h1_holes: Vec<TopologicalHole>,
+}
+
+/// Compute Augmented Forman-Ricci Curvature: FRC(e) = 4 - deg(u) - deg(v) + 3 * triangles(e).
+pub fn compute_forman_ricci(edges: &[GraphFileEdge]) -> FormanRicciResult {
+    let mut adj: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for e in edges {
+        if e.source == e.target {
+            continue;
+        }
+        adj.entry(e.source.as_str())
+            .or_default()
+            .insert(e.target.as_str());
+        adj.entry(e.target.as_str())
+            .or_default()
+            .insert(e.source.as_str());
+    }
+
+    let mut curvs: HashMap<(String, String), i64> = HashMap::new();
+    let mut bottlenecks: Vec<CurvatureBridge> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    for e in edges {
+        if e.source == e.target {
+            continue;
+        }
+        let pair = if e.source < e.target {
+            (e.source.clone(), e.target.clone())
+        } else {
+            (e.target.clone(), e.source.clone())
+        };
+        let Some(na) = adj.get(e.source.as_str()) else {
+            continue;
+        };
+        let Some(nb) = adj.get(e.target.as_str()) else {
+            continue;
+        };
+        let tri = na.intersection(nb).count();
+        let frc = 4i64 - (na.len() as i64) - (nb.len() as i64) + 3 * (tri as i64);
+        curvs.insert(pair.clone(), frc);
+        curvs.insert((pair.1.clone(), pair.0.clone()), frc);
+
+        if frc < 0 && seen.insert(pair) {
+            bottlenecks.push(CurvatureBridge {
+                source: e.source.clone(),
+                target: e.target.clone(),
+                relation: e.relation.clone(),
+                confidence: e.confidence.clone(),
+                frc,
+                triangles: tri,
+            });
+        }
+    }
+
+    bottlenecks.sort_by(|a, b| {
+        let rank_conf = |c: &str| match c {
+            "EXTRACTED" => 0,
+            "INFERRED" => 1,
+            _ => 2,
+        };
+        a.frc
+            .cmp(&b.frc)
+            .then_with(|| rank_conf(&a.confidence).cmp(&rank_conf(&b.confidence)))
+            .then_with(|| a.source.cmp(&b.source))
+    });
+    bottlenecks.truncate(15);
+    (curvs, bottlenecks)
+}
+
+/// Detect unfilled 4-cycle H1 holes: active DocA -> CodeB <-> CodeC <- active DocD without DocA<->DocD.
+pub fn detect_h1_doc_code_holes(
+    nodes: &[GraphFileNode],
+    edges: &[GraphFileEdge],
+) -> Vec<TopologicalHole> {
+    let active_docs: HashSet<&str> = nodes
+        .iter()
+        .filter(|n| {
+            n.kind == "doc"
+                && !matches!(
+                    n.status.to_lowercase().as_str(),
+                    "superseded" | "retired" | "deprecated"
+                )
+                && n.category != "archives"
+        })
+        .map(|n| n.path.as_str())
+        .collect();
+
+    let mut code_to_docs: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut doc_to_codes: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut doc_adj: HashSet<(&str, &str)> = HashSet::new();
+
+    for e in edges {
+        if e.relation == "references_code" && active_docs.contains(e.source.as_str()) {
+            code_to_docs
+                .entry(e.target.as_str())
+                .or_default()
+                .push(e.source.as_str());
+            doc_to_codes
+                .entry(e.source.as_str())
+                .or_default()
+                .insert(e.target.as_str());
+        } else if matches!(
+            e.relation.as_str(),
+            "links_to" | "supersedes" | "hebbian_co"
+        ) && active_docs.contains(e.source.as_str())
+            && active_docs.contains(e.target.as_str())
+        {
+            doc_adj.insert((e.source.as_str(), e.target.as_str()));
+            doc_adj.insert((e.target.as_str(), e.source.as_str()));
+        }
+    }
+
+    let mut holes = Vec::new();
+    let mut seen_doc_pairs: HashSet<(String, String)> = HashSet::new();
+
+    for e in edges {
+        if !matches!(e.relation.as_str(), "imports" | "co_change") {
+            continue;
+        }
+        let (Some(docs_b), Some(docs_c)) = (
+            code_to_docs.get(e.source.as_str()),
+            code_to_docs.get(e.target.as_str()),
+        ) else {
+            continue;
+        };
+        for &da in docs_b {
+            for &dd in docs_c {
+                if da == dd || doc_adj.contains(&(da, dd)) {
+                    continue;
+                }
+                let da_codes = doc_to_codes.get(da);
+                let dd_codes = doc_to_codes.get(dd);
+                if da_codes
+                    .map(|s| s.contains(e.target.as_str()))
+                    .unwrap_or(false)
+                    || dd_codes
+                        .map(|s| s.contains(e.source.as_str()))
+                        .unwrap_or(false)
+                {
+                    continue;
+                }
+                let pair = if da < dd {
+                    (da.to_string(), dd.to_string())
+                } else {
+                    (dd.to_string(), da.to_string())
+                };
+                if seen_doc_pairs.insert(pair) {
+                    holes.push(TopologicalHole {
+                        doc_a: da.to_string(),
+                        code_b: e.source.clone(),
+                        code_c: e.target.clone(),
+                        doc_d: dd.to_string(),
+                        code_relation: e.relation.clone(),
+                    });
+                    if holes.len() >= 25 {
+                        return holes;
+                    }
+                }
+            }
+        }
+    }
+    holes
 }
 
 fn edge_affinity(e: &GraphFileEdge) -> f64 {
@@ -68,6 +253,9 @@ pub fn analyze_topology(nodes: &[GraphFileNode], edges: &[GraphFileEdge]) -> Top
             communities: Vec::new(),
             node_to_comm: HashMap::new(),
             bridges: Vec::new(),
+            edge_curvatures: HashMap::new(),
+            curvature_bridges: Vec::new(),
+            h1_holes: Vec::new(),
         };
     }
 
@@ -278,10 +466,16 @@ pub fn analyze_topology(nodes: &[GraphFileNode], edges: &[GraphFileEdge]) -> Top
     });
     bridges.truncate(25);
 
+    let (edge_curvatures, curvature_bridges) = compute_forman_ricci(edges);
+    let h1_holes = detect_h1_doc_code_holes(nodes, edges);
+
     TopologyReport {
         communities,
         node_to_comm,
         bridges,
+        edge_curvatures,
+        curvature_bridges,
+        h1_holes,
     }
 }
 

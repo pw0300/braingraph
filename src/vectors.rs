@@ -211,6 +211,7 @@ pub fn compute_semantic_knn_edges(
                 relation: "semantic_knn".to_string(),
                 weight: Some(((score as f64) * 1000.0).round() / 1000.0),
                 confidence: conf,
+                curvature: None,
             });
             added += 1;
             if added >= k {

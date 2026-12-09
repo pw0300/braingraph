@@ -141,6 +141,8 @@ pub struct GraphEdge {
     pub weight: Option<f64>,
     #[serde(default = "default_confidence")]
     pub confidence: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curvature: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1079,6 +1081,7 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                             relation: "links_to".to_string(),
                             weight: None,
                             confidence: "EXTRACTED".to_string(),
+                            curvature: None,
                         });
                         *inbound_inc.entry(target_rel).or_default() += 1;
                     }
@@ -1102,6 +1105,7 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                             relation: "supersedes".to_string(),
                             weight: None,
                             confidence: "EXTRACTED".to_string(),
+                            curvature: None,
                         });
                     }
                 }
