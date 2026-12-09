@@ -1,0 +1,80 @@
+{
+  "queries": [
+    {
+      "id": "q1",
+      "category": "supersession_trap",
+      "query": "stateless JWT bearer token authentication session",
+      "expected_paths": ["docs/architecture/auth-session-v2.md"],
+      "forbidden_superseded_paths": ["docs/architecture/auth-session-v1.md"]
+    },
+    {
+      "id": "q2",
+      "category": "supersession_trap",
+      "query": "HS256 bearer signatures localStorage 24 hours auth",
+      "expected_paths": ["docs/architecture/auth-session-v2.md"],
+      "forbidden_superseded_paths": ["docs/architecture/auth-session-v1.md"]
+    },
+    {
+      "id": "q3",
+      "category": "supersession_trap",
+      "query": "central Redis Lua sliding window rate limit 100 requests",
+      "expected_paths": ["docs/architecture/rate-limiting-v2.md"],
+      "forbidden_superseded_paths": ["docs/architecture/rate-limiting-v1.md"]
+    },
+    {
+      "id": "q4",
+      "category": "supersession_trap",
+      "query": "inline synchronous webhook HTTP POST checkout receiver",
+      "expected_paths": ["docs/architecture/webhook-delivery-v2.md"],
+      "forbidden_superseded_paths": ["docs/architecture/webhook-delivery-v1.md"]
+    },
+    {
+      "id": "q5",
+      "category": "single_hop",
+      "query": "HttpOnly opaque session tokens revocation",
+      "expected_paths": ["docs/architecture/auth-session-v2.md"]
+    },
+    {
+      "id": "q6",
+      "category": "single_hop",
+      "query": "edge token bucket async Redis sync",
+      "expected_paths": ["docs/architecture/rate-limiting-v2.md"]
+    },
+    {
+      "id": "q7",
+      "category": "doc_to_code",
+      "query": "validate_session revoke_session SessionStore",
+      "expected_paths": ["src/auth.py", "docs/architecture/auth-session-v2.md"]
+    },
+    {
+      "id": "q8",
+      "category": "doc_to_code",
+      "query": "check_quota TokenBucket handle_edge_request",
+      "expected_paths": ["src/limiter.rs", "src/gateway.rs", "docs/architecture/rate-limiting-v2.md"]
+    },
+    {
+      "id": "q9",
+      "category": "doc_to_code",
+      "query": "enqueueWebhook dispatchWithBackoff outbox",
+      "expected_paths": ["src/webhooks.ts", "docs/architecture/webhook-delivery-v2.md"]
+    },
+    {
+      "id": "q10",
+      "category": "multi_hop",
+      "query": "starter plan pricing subscription webhook audit retention",
+      "expected_paths": ["docs/specs/billing-enterprise-addon.md", "docs/specs/billing-pricing-tier.md"]
+    },
+    {
+      "id": "q11",
+      "category": "multi_hop",
+      "query": "enterprise workspace onboarding turnaround SLA SSO review",
+      "expected_paths": ["docs/specs/onboarding-sla-handbook.md", "docs/specs/onboarding-sla-draft.md"]
+    },
+    {
+      "id": "q12",
+      "category": "decision_trace",
+      "query": "compromise shipped 38ms tail latency annual commit SKU",
+      "expected_paths": ["docs/decision-traces.md"]
+    }
+  ]
+}

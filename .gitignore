@@ -1,0 +1,9 @@
+/target/
+.braingraph/
+examples/demo-repo/.braingraph/
+*.tmp
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+Thumbs.db

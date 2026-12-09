@@ -1,0 +1,337 @@
+//! Zero-dependency stdio JSON-RPC 2.0 Model Context Protocol (MCP) server.
+
+use crate::audit::cmd_audit;
+use crate::config::Config;
+use crate::run_refresh;
+use crate::search::{cmd_recall, fts_bm25_search};
+use crate::topology::{cmd_context, cmd_explain, cmd_path};
+use crate::traces::{cmd_trace_add, cmd_write_gate};
+use chrono::Local;
+use serde_json::{json, Value};
+use std::io::{self, BufRead, Write};
+
+pub fn tool_definitions() -> Value {
+    json!([
+        {
+            "name": "bg_search",
+            "description": "Fast SQLite FTS5 BM25 keyword search over indexed Markdown docs and source code.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search terms or symbol names" },
+                    "kind": { "type": "string", "enum": ["all", "doc", "code"], "default": "all" },
+                    "limit": { "type": "integer", "default": 10 }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "bg_recall",
+            "description": "Supersession-aware HippoRAG PPR recall over unified docs+code graph, demoting stale specs and surfacing L1.5 capsules + decision traces.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Topic, architectural question, or symbol" },
+                    "top_k": { "type": "integer", "default": 8 },
+                    "include_capsules": { "type": "boolean", "default": true }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "bg_context",
+            "description": "Assemble an all-in-one docs + code + L1.5 capsule + decision-trace context bundle for a topic.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "top_k": { "type": "integer", "default": 8 }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "bg_explain",
+            "description": "Inspect a doc or code node (metadata, community, symbols, and incident edges grouped by EXTRACTED/INFERRED/AMBIGUOUS confidence).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "File path, stem, or symbol query" }
+                },
+                "required": ["target"]
+            }
+        },
+        {
+            "name": "bg_path",
+            "description": "Find the shortest confidence-weighted path connecting any two doc or code nodes, reporting weakest-link confidence.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": { "type": "string" },
+                    "target": { "type": "string" }
+                },
+                "required": ["source", "target"]
+            }
+        },
+        {
+            "name": "bg_write_gate",
+            "description": "Pre-write consolidation classifier returning ADD, UPDATE, or NOOP before creating a new Markdown doc.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "topic": { "type": "string" },
+                    "proposed_summary": { "type": "string", "default": "" }
+                },
+                "required": ["topic"]
+            }
+        },
+        {
+            "name": "bg_record_trace",
+            "description": "Append an Ideal-vs-Contradicting-Fact-vs-Compromise row atomically and idempotently into decision-traces.md.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "domain": { "type": "string" },
+                    "ideal_claim": { "type": "string" },
+                    "contradicting_fact": { "type": "string" },
+                    "compromise_shipped": { "type": "string" },
+                    "reeval_trigger": { "type": "string" },
+                    "sources": { "type": "string", "default": "" }
+                },
+                "required": ["domain", "ideal_claim", "contradicting_fact", "compromise_shipped", "reeval_trigger"]
+            }
+        },
+        {
+            "name": "bg_health",
+            "description": "Return repository memory health (doc/code/community/edge counts, orphans, duplicate stems, L1 violations).",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "bg_refresh",
+            "description": "Re-index Markdown docs, source code, FTS5, graph.json, contradictions.md, capsules, and graph.html.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "include_code": { "type": "boolean", "default": true }
+                }
+            }
+        }
+    ])
+}
+
+fn ok_text(id: Value, text: String) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{ "type": "text", "text": text }]
+        }
+    })
+}
+
+fn err_tool(id: Value, msg: String) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "isError": true,
+            "content": [{ "type": "text", "text": msg }]
+        }
+    })
+}
+
+fn s_arg<'a>(args: &'a Value, key: &str) -> &'a str {
+    args.get(key).and_then(|v| v.as_str()).unwrap_or("")
+}
+
+/// Handle a single JSON-RPC 2.0 request `Value`; returns `None` for notifications with no id.
+pub fn handle_jsonrpc_value(cfg: &Config, req: &Value) -> Option<Value> {
+    let id = req.get("id").cloned();
+    let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
+
+    if method.starts_with("notifications/") && id.is_none() {
+        return None;
+    }
+
+    let id_val = id.unwrap_or(Value::Null);
+    let params = req.get("params").cloned().unwrap_or_else(|| json!({}));
+
+    let resp = match method {
+        "initialize" => {
+            let proto = params
+                .get("protocolVersion")
+                .and_then(|v| v.as_str())
+                .unwrap_or("2024-11-05");
+            json!({
+                "jsonrpc": "2.0",
+                "id": id_val,
+                "result": {
+                    "protocolVersion": proto,
+                    "capabilities": { "tools": { "listChanged": false } },
+                    "serverInfo": {
+                        "name": "braingraph",
+                        "version": env!("CARGO_PKG_VERSION")
+                    }
+                }
+            })
+        }
+        "ping" => json!({ "jsonrpc": "2.0", "id": id_val, "result": {} }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id_val,
+            "result": { "tools": tool_definitions() }
+        }),
+        "tools/call" => {
+            let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            dispatch_tool_call(cfg, id_val, name, &args)
+        }
+        _ => json!({
+            "jsonrpc": "2.0",
+            "id": id_val,
+            "error": { "code": -32601, "message": format!("Method not found: {}", method) }
+        }),
+    };
+    Some(resp)
+}
+
+fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Value {
+    let today = Local::now().date_naive();
+    match name {
+        "bg_search" => {
+            let query = s_arg(args, "query");
+            let kind = match s_arg(args, "kind") {
+                "doc" => Some("doc"),
+                "code" => Some("code"),
+                _ => None,
+            };
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(10)
+                .clamp(1, 50) as usize;
+            match fts_bm25_search(&cfg.cache_db_path(), query, limit, kind) {
+                Ok(hits) => ok_text(id, serde_json::to_string_pretty(&hits).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_recall" => {
+            let query = s_arg(args, "query");
+            let top_k = args
+                .get("top_k")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(8)
+                .clamp(1, 25) as usize;
+            let caps = args
+                .get("include_capsules")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            match cmd_recall(cfg, query, top_k, caps, true) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_context" => {
+            let query = s_arg(args, "query");
+            let top_k = args
+                .get("top_k")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(8)
+                .clamp(1, 25) as usize;
+            match cmd_context(cfg, query, top_k) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_explain" => {
+            let target = s_arg(args, "target");
+            match cmd_explain(&cfg.graph_json_path(), target) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_path" => {
+            let source = s_arg(args, "source");
+            let target = s_arg(args, "target");
+            match cmd_path(&cfg.graph_json_path(), source, target) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_write_gate" => {
+            let topic = s_arg(args, "topic");
+            let summary = s_arg(args, "proposed_summary");
+            match cmd_write_gate(cfg, topic, summary) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_record_trace" => {
+            match cmd_trace_add(
+                cfg,
+                s_arg(args, "domain"),
+                s_arg(args, "ideal_claim"),
+                s_arg(args, "contradicting_fact"),
+                s_arg(args, "compromise_shipped"),
+                s_arg(args, "reeval_trigger"),
+                s_arg(args, "sources"),
+            ) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_health" => {
+            let audit = cmd_audit(cfg, today, false, None);
+            ok_text(id, serde_json::to_string_pretty(&audit).unwrap_or_default())
+        }
+        "bg_refresh" => {
+            let inc_code = args
+                .get("include_code")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            match run_refresh(cfg, false, inc_code, today) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e.to_string()),
+            }
+        }
+        _ => err_tool(id, format!("Unknown tool: {}", name)),
+    }
+}
+
+/// Run blocking newline-delimited JSON-RPC stdio MCP server loop.
+pub fn serve_stdio(cfg: &Config) -> io::Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line_res in stdin.lock().lines() {
+        let line = line_res?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<Value>(trimmed) {
+            Ok(req) => {
+                if let Some(resp) = handle_jsonrpc_value(cfg, &req) {
+                    serde_json::to_writer(&mut out, &resp)?;
+                    out.write_all(b"\n")?;
+                    out.flush()?;
+                }
+            }
+            Err(e) => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("Parse error: {}", e) }
+                });
+                serde_json::to_writer(&mut out, &err)?;
+                out.write_all(b"\n")?;
+                out.flush()?;
+            }
+        }
+    }
+    Ok(())
+}

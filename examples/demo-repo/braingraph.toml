@@ -1,0 +1,6 @@
+docs_dirs = ["docs"]
+code_dirs = ["src"]
+output_dir = ".braingraph"
+traces_file = "docs/decision-traces.md"
+exclude_dirs = []
+stopwords = []
