@@ -19,6 +19,12 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     ".next",
     "vendor",
     "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".cache",
+    "playwright-report",
+    "test-results",
     ".braingraph",
 ];
 
