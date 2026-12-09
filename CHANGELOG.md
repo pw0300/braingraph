@@ -2,6 +2,14 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.2.0] - 2026-12-09
+
+### Added
+- **Git Commit Co-Change Hypergraph** (`src/hypergraph.rs`): extracts $1/(|e|-1)$ weighted `co_change` (`INFERRED`) edges from focused commits (`2..=15` files) with homeostatic per-node weight downscaling (`<= 3.0`).
+- **FSRS Dual-Strength Stability + Synaptic Tagging & Capture** (`src/scanner.rs`): replaces static `half_life` exponential decay with power-law retrievability reinforced by spaced links/access and `0.75x` uncaptured decay after `14` days.
+- **Cortical Lateral Inhibition + Information-Bottleneck Capsules** (`src/ppr.rs`, `src/search.rs`, `src/topology.rs`, `src/capsules.rs`): diverse `--diverse` / `diverse` recall and salient `Signal:` lines inside `25`-line L1.5 capsules.
+- **Sheaf Doc <-> Code Symbol Drift & Supersession-DAG Lint** (`src/contradictions.rs`, `src/lint.rs`): detects missing backtick `symbol()` citations against parsed code AST symbols and verifies `superseded_by` chains remain cycle-free DAGs.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

@@ -1,6 +1,7 @@
 //! Unit-aware cross-document contradiction and numeric drift radar.
 
 use crate::atomic::atomic_write;
+use crate::code_graph::CodeNode;
 use crate::config::Config;
 use crate::scanner::{scan_docs, title_tokens, DocNode, ScanOutput};
 use crate::vectors::{cosine_dot, load_qmd_doc_vectors};
@@ -14,6 +15,8 @@ use std::path::Path;
 static DATE_PREFIX_STRIP_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}-").unwrap());
 static VER_SUFFIX_STRIP_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)[-_]?v\d+$").unwrap());
+static DOC_SYMBOL_CALL_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"`([A-Za-z_][A-Za-z0-9_]{3,})\(\)`").unwrap());
 
 fn norm_stem(rel_path: &str) -> String {
     let stem = Path::new(rel_path)
@@ -45,11 +48,93 @@ struct ContradictionRow {
     sim: f64,
 }
 
+struct DocCodeDriftRow {
+    doc_path: String,
+    code_target: String,
+    missing_symbol: String,
+}
+
+fn detect_doc_code_drift(
+    root_dir: &Path,
+    nodes: &[&DocNode],
+    code_nodes: &[CodeNode],
+) -> Vec<DocCodeDriftRow> {
+    if code_nodes.is_empty() {
+        return Vec::new();
+    }
+    let mut code_syms: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut all_syms: HashSet<&str> = HashSet::new();
+    let mut by_fname: HashMap<&str, Vec<&str>> = HashMap::new();
+    for cn in code_nodes {
+        let mut sset = HashSet::new();
+        for s in &cn.symbols {
+            sset.insert(s.as_str());
+            all_syms.insert(s.as_str());
+        }
+        code_syms.insert(cn.rel_path.as_str(), sset);
+        let fname = cn
+            .rel_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(cn.rel_path.as_str());
+        by_fname
+            .entry(fname)
+            .or_default()
+            .push(cn.rel_path.as_str());
+    }
+
+    let mut drift = Vec::new();
+    for n in nodes {
+        if n.code_refs.is_empty() {
+            continue;
+        }
+        let mut matched_code: Vec<&str> = Vec::new();
+        for cr in &n.code_refs {
+            let clean = cr.trim().replace('\\', "/");
+            if let Some((&k, _)) = code_syms.get_key_value(clean.as_str()) {
+                matched_code.push(k);
+            } else {
+                let fname = clean.rsplit('/').next().unwrap_or(clean.as_str());
+                if let Some(hits) = by_fname.get(fname) {
+                    if hits.len() == 1 {
+                        matched_code.push(hits[0]);
+                    }
+                }
+            }
+        }
+        if matched_code.is_empty() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(root_dir.join(&n.rel_path)) else {
+            continue;
+        };
+        for cap in DOC_SYMBOL_CALL_RE.captures_iter(&raw) {
+            let sym = &cap[1];
+            if !all_syms.contains(sym)
+                && !matched_code
+                    .iter()
+                    .any(|cp| code_syms.get(cp).map(|s| s.contains(sym)).unwrap_or(false))
+            {
+                drift.push(DocCodeDriftRow {
+                    doc_path: n.rel_path.clone(),
+                    code_target: matched_code[0].to_string(),
+                    missing_symbol: format!("{}()", sym),
+                });
+                if drift.len() >= 25 {
+                    return drift;
+                }
+            }
+        }
+    }
+    drift
+}
+
 pub fn cmd_contradictions(
     cfg: &Config,
     today: NaiveDate,
     pre_scanned: Option<&ScanOutput>,
     pre_vectors: Option<&HashMap<String, Vec<f32>>>,
+    code_nodes: Option<&[CodeNode]>,
 ) -> std::io::Result<usize> {
     let owned_scan;
     let (nodes, claims_by_path) = if let Some(ps) = pre_scanned {
@@ -295,9 +380,28 @@ pub fn cmd_contradictions(
     if findings.is_empty() {
         lines.push("| — | — | — | — | — | — | — |".to_string());
     }
+
+    let doc_code_drift = code_nodes
+        .map(|cn| detect_doc_code_drift(&cfg.root_dir, &active_docs, cn))
+        .unwrap_or_default();
+    if !doc_code_drift.is_empty() {
+        lines.extend([
+            String::new(),
+            "## Sheaf Doc <-> Code Symbol Drift".to_string(),
+            String::new(),
+            "| Active Doc | Linked Code File | Missing Cited Symbol |".to_string(),
+            "|---|---|---|".to_string(),
+        ]);
+        for d in &doc_code_drift {
+            lines.push(format!(
+                "| `{}` | `{}` | `{}` |",
+                d.doc_path, d.code_target, d.missing_symbol
+            ));
+        }
+    }
     lines.push(String::new());
 
     fs::create_dir_all(&cfg.output_dir)?;
     atomic_write(&cfg.contradictions_md_path(), &lines.join("\n"))?;
-    Ok(findings.len())
+    Ok(findings.len() + doc_code_drift.len())
 }

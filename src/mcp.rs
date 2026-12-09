@@ -33,7 +33,8 @@ pub fn tool_definitions() -> Value {
                 "properties": {
                     "query": { "type": "string", "description": "Topic, architectural question, or symbol" },
                     "top_k": { "type": "integer", "default": 8 },
-                    "include_capsules": { "type": "boolean", "default": true }
+                    "include_capsules": { "type": "boolean", "default": true },
+                    "diverse": { "type": "boolean", "default": false }
                 },
                 "required": ["query"]
             }
@@ -229,7 +230,11 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
                 .get("include_capsules")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
-            match cmd_recall(cfg, query, top_k, caps, true) {
+            let diverse = args
+                .get("diverse")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match cmd_recall(cfg, query, top_k, caps, true, diverse) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }

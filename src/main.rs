@@ -65,6 +65,8 @@ enum Command {
         #[arg(long)]
         no_capsules: bool,
         #[arg(long)]
+        diverse: bool,
+        #[arg(long)]
         json: bool,
     },
     /// Assemble unified docs + code + capsules + decision-trace context pack
@@ -225,10 +227,11 @@ fn main() {
             query,
             top_k,
             no_capsules,
+            diverse,
             json,
         } => {
-            let res =
-                cmd_recall(&cfg, &query, top_k, !no_capsules, true).unwrap_or_else(|e| die(e));
+            let res = cmd_recall(&cfg, &query, top_k, !no_capsules, true, diverse)
+                .unwrap_or_else(|e| die(e));
             if json {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
@@ -382,6 +385,15 @@ fn main() {
                     "[memory] {} L1 budget violation(s)",
                     res.l1_violations.len()
                 );
+                println!(
+                    "[supersession] {} cycle(s) in superseded_by chains",
+                    res.supersession_cycles.len()
+                );
+                if verbose {
+                    for cyc in &res.supersession_cycles {
+                        println!("  cycle: {}", cyc.join(" -> "));
+                    }
+                }
                 println!("TOTAL findings: {}", res.total_findings());
             }
             if res.total_findings() > 0 {

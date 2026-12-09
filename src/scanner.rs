@@ -677,8 +677,12 @@ pub fn compute_decay_score(
     access_count: usize,
 ) -> f64 {
     let age_days = (today - effective_date).num_days().max(0) as f64;
-    let half_life = half_life_for(category);
-    let recency = 40.0 * (-age_days / half_life).exp();
+    let base_stability = half_life_for(category);
+    let s_eff = base_stability * (1.0 + 0.35 * ((1 + inbound_count + access_count) as f64).ln());
+    let mut recency = 40.0 * (1.0 + age_days / (9.0 * s_eff)).powf(-1.0);
+    if inbound_count == 0 && access_count == 0 && age_days > 14.0 {
+        recency *= 0.75;
+    }
     let centrality = (inbound_count as f64 * 6.0).min(30.0);
     let usage = (((1 + access_count) as f64).ln() * 5.0).min(15.0);
     let tier = if matches!(status, "superseded" | "retired" | "deprecated") {

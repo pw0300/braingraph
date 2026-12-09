@@ -21,12 +21,13 @@ Most AI memory tools solve the wrong half of the problem for engineering teams:
 | **Graphify** | Code AST + HTML | Code + docs | No | No | No | Python + LLM synthesis |
 | **BrainGraph** | **Git Markdown + SQLite FTS5** | **Yes (docs + code)** | **Yes (0.85x PPR redirect)** | **Yes (unit-aware)** | **Yes (`bg_record_trace`)** | **None (1 Rust binary)** |
 
-### Four Concrete Problems BrainGraph Solves
+### Five Concrete Capabilities Behind BrainGraph (v0.2.0)
 
-1. **Supersession Traps (`v1` vs. `v2` Spec Poisoning):** Legacy `v1` specs repeat old keywords heavily, causing naive BM25/vector search to feed deprecated architecture to your coding agent. BrainGraph pre-redirects `0.85` of seed mass across `superseded_by` edges onto canonical targets and attenuates `superseded` nodes (`0.15x`).
-2. **Unified Docs <-> Code Context in One Hop:** Extracts symbols (`fn`, `struct`, `class`, `def`, `function`, `interface`) and imports across Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell, linking Markdown references (`INFERRED`) to source imports (`EXTRACTED`).
+1. **Supersession Traps (`v1` vs. `v2` Spec Poisoning) & DAG Lint:** Legacy `v1` specs repeat old keywords heavily, causing naive BM25/vector search to feed deprecated architecture to your coding agent. BrainGraph pre-redirects `0.85` of seed mass across `superseded_by` edges onto canonical targets, attenuates `superseded` nodes (`0.15x`), and validates via 3-color DFS in `braingraph lint` that supersession chains contain zero cycles.
+2. **Unified Docs <-> Code Context + Git Commit Hypergraphs:** Extracts symbols (`fn`, `struct`, `class`, `def`, `function`, `interface`) and imports across Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell, linking Markdown references (`INFERRED`), AST imports (`EXTRACTED`), and `git log` commit co-changes ($1/(|e|-1)$ weighted hyperedges with homeostatic downscaling).
 3. **Decision Traces (Ideal vs. Real-Life Compromise):** Facts change; why you shipped a pragmatic workaround disappears. BrainGraph gives agents `bg_record_trace` so they record *Ideal Claim -> Contradicting Fact -> Compromise Shipped -> Re-eval Trigger* alongside architectural links.
-4. **Unit-Aware Contradiction Radar:** Surfaces numeric drift (`$49` vs. `$79`, `14 days` vs. `30 days`, `%`, scope counts) across active docs with shared sentence context — skipping heading numbers (`### 2.2`) and `superseded` specs.
+4. **Unit-Aware Contradiction + Sheaf Doc <-> Code Drift Radar:** Surfaces numeric drift (`$49` vs. `$79`, `14 days` vs. `30 days`, `%`, scope counts) across active docs with shared sentence context — plus **Doc <-> Code symbol drift** when a spec cites a removed `` `symbol()` `` — while skipping heading numbers (`### 2.2`) and `superseded` specs.
+5. **FSRS Dual-Strength Decay, Synaptic Tagging & Cortical Lateral Inhibition:** Models spaced durability ($R(t) = (1 + t/(9 S_{\text{eff}}))^{-1}$), attenuates uncaptured raw notes past `14` days, packs Information-Bottleneck `Signal:` lines into 25-line capsules, and prevents sibling-draft crowding with `--diverse` / `diverse` recall.
 
 ---
 
@@ -161,9 +162,9 @@ stopwords = []
 
 ## Current v0.1 Scope & Roadmap
 
-- **Current parser:** Lightweight regex extraction for Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell keeps the binary self-contained with fast incremental builds. Full `tree-sitter` AST parsing is planned for v0.2.
+- **Current parser:** Lightweight regex extraction for Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell keeps the binary self-contained with fast incremental builds. Full `tree-sitter` AST parsing is planned for v0.3.
 - **Embeddings:** Embedded FTS5 BM25 + HippoRAG graph diffusion runs 100% standalone; optional sqlite-vec semantic kNN enrichment activates automatically when `qmd_db` is configured.
-- **Built-in file watcher:** Planned `braingraph watch` daemon mode (currently fast single-pass `refresh` completes in seconds via SQLite mtime caching).
+- **Built-in file watcher & Effective Resistance:** Planned `braingraph watch` daemon mode and multi-path effective resistance ($R_{\text{eff}}$) bridge scoring for v0.3.
 
 ---
 

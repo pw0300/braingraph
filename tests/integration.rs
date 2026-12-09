@@ -1,14 +1,18 @@
 use braingraph::audit::cmd_audit;
 use braingraph::config::{cmd_init, Config};
 use braingraph::eval::cmd_eval;
+use braingraph::hypergraph::extract_git_co_change_edges;
 use braingraph::lint::run_lint;
 use braingraph::mcp::handle_jsonrpc_value;
+use braingraph::ppr::{apply_lateral_inhibition, GraphFileEdge};
 use braingraph::run_refresh;
+use braingraph::scanner::compute_decay_score;
 use braingraph::search::{cmd_recall, fts_bm25_search};
 use braingraph::topology::{cmd_context, cmd_explain, cmd_path, cmd_render_html};
 use braingraph::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::NaiveDate;
 use serde_json::json;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -84,6 +88,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
         5,
         true,
         false,
+        true,
     )
     .unwrap();
     let ranked_paths: Vec<&str> = recall.hits.iter().map(|h| h.path.as_str()).collect();
@@ -203,6 +208,108 @@ fn test_demo_repo_benchmark_supersession_uplift() {
         rep.braingraph_ppr.trap_passed,
         rep.braingraph_ppr.trap_total
     );
+}
+
+#[test]
+fn test_bio_math_hypergraph_fsrs_inhibition_sheaf_and_cycles() {
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs/specs")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+
+    // 1. FSRS + 14-day Synaptic Tagging & Capture
+    let d_old = NaiveDate::from_ymd_opt(2026, 9, 1).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+    let uncaptured = compute_decay_score("specs", "active", d_old, 0, true, false, today, 0);
+    let captured = compute_decay_score("specs", "active", d_old, 4, true, true, today, 5);
+    assert!(captured > uncaptured + 20.0);
+
+    // 2. Cortical lateral inhibition damps 1-hop neighbor
+    let ranked = vec![
+        ("a.md".to_string(), 1.0),
+        ("b.md".to_string(), 0.9),
+        ("c.md".to_string(), 0.8),
+    ];
+    let edges = vec![GraphFileEdge {
+        source: "a.md".to_string(),
+        target: "b.md".to_string(),
+        relation: "links_to".to_string(),
+        confidence: "EXTRACTED".to_string(),
+        weight: Some(1.0),
+    }];
+    let div = apply_lateral_inhibition(ranked, &edges, 2, 0.35);
+    assert_eq!(div[0].0, "a.md");
+    assert_eq!(div[1].0, "c.md");
+
+    // 3. Git commit co-change hypergraph
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .arg("init")
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.name", "Test"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.email", "t@example.com"])
+        .output();
+
+    fs::write(
+        root.join("src/worker.py"),
+        "def process_batch(n):\n    return n\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/specs/worker.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\ntags: [demo]\n---\n# Worker Spec\nCalls `src/worker.py` via `deprecated_removed_fn()`.\n",
+    )
+    .unwrap();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["add", "-A"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["commit", "-m", "init"])
+        .output();
+
+    let known: HashSet<String> = [
+        "docs/specs/worker.md".to_string(),
+        "src/worker.py".to_string(),
+    ]
+    .into_iter()
+    .collect();
+    let co = extract_git_co_change_edges(root, &known, &HashSet::new(), 10);
+    assert_eq!(co.len(), 1);
+    assert_eq!(co[0].relation, "co_change");
+
+    // 4. Sheaf Doc<->Code drift detects `deprecated_removed_fn()`
+    let cfg = Config::load(root).unwrap();
+    let res = run_refresh(&cfg, false, true, today).unwrap();
+    assert!(res.contradictions_candidates >= 1);
+    let ctext = fs::read_to_string(cfg.contradictions_md_path()).unwrap();
+    assert!(ctext.contains("Sheaf Doc <-> Code Symbol Drift"));
+    assert!(ctext.contains("deprecated_removed_fn()"));
+
+    // 5. Supersession cycle detection in lint
+    fs::write(
+        root.join("docs/specs/cyc-a.md"),
+        "---\ndate: 2026-12-02\ncategory: specs\nsuperseded_by: [[cyc-b]]\n---\n# Cyc A\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/specs/cyc-b.md"),
+        "---\ndate: 2026-12-03\ncategory: specs\nsuperseded_by: [[cyc-a]]\n---\n# Cyc B\n",
+    )
+    .unwrap();
+    let lint_res = run_lint(&cfg);
+    assert_eq!(lint_res.supersession_cycles.len(), 1);
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) {

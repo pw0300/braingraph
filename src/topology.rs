@@ -3,7 +3,7 @@
 
 use crate::atomic::atomic_write;
 use crate::config::Config;
-use crate::ppr::{personalized_pagerank, GraphFileEdge, GraphFileNode};
+use crate::ppr::{apply_lateral_inhibition, personalized_pagerank, GraphFileEdge, GraphFileNode};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -689,29 +689,44 @@ pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBun
             .then_with(|| a.0.cmp(&b.0))
     });
 
-    let mut docs = Vec::new();
-    let mut code = Vec::new();
+    let mut raw_docs: Vec<(String, f64)> = Vec::new();
+    let mut raw_code: Vec<(String, f64)> = Vec::new();
     for (path, score) in ranked_all {
-        let n = &node_map[&path];
-        let hit = ContextNodeHit {
-            path,
-            kind: n.kind.clone(),
-            title: n.title.clone(),
-            status: n.status.clone(),
-            ppr_score: score,
-            symbols: n.symbols.iter().take(12).cloned().collect(),
-        };
-        if n.kind == "code" {
-            if code.len() < top_k {
-                code.push(hit);
-            }
-        } else if docs.len() < top_k {
-            docs.push(hit);
-        }
-        if docs.len() >= top_k && code.len() >= top_k {
-            break;
+        if node_map[&path].kind == "code" {
+            raw_code.push((path, score));
+        } else {
+            raw_docs.push((path, score));
         }
     }
+    let docs: Vec<ContextNodeHit> = apply_lateral_inhibition(raw_docs, &gf.edges, top_k, 0.25)
+        .into_iter()
+        .map(|(path, score)| {
+            let n = &node_map[&path];
+            ContextNodeHit {
+                path,
+                kind: n.kind.clone(),
+                title: n.title.clone(),
+                status: n.status.clone(),
+                ppr_score: score,
+                symbols: n.symbols.iter().take(12).cloned().collect(),
+            }
+        })
+        .collect();
+    let code: Vec<ContextNodeHit> = raw_code
+        .into_iter()
+        .take(top_k)
+        .map(|(path, score)| {
+            let n = &node_map[&path];
+            ContextNodeHit {
+                path,
+                kind: n.kind.clone(),
+                title: n.title.clone(),
+                status: n.status.clone(),
+                ppr_score: score,
+                symbols: n.symbols.iter().take(12).cloned().collect(),
+            }
+        })
+        .collect();
 
     let mut capsules = Vec::new();
     let cap_dir = cfg.capsules_dir();

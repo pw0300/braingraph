@@ -6,6 +6,7 @@ pub mod config;
 pub mod contradictions;
 pub mod eval;
 pub mod graph;
+pub mod hypergraph;
 pub mod lint;
 pub mod mcp;
 pub mod ppr;
@@ -54,7 +55,13 @@ pub fn run_refresh(
 
     let graph_res =
         graph::cmd_build_graph(cfg, today, include_code, Some(&scanned), Some(&vec_map))?;
-    let con_res = contradictions::cmd_contradictions(cfg, today, Some(&scanned), Some(&vec_map))?;
+    let con_res = contradictions::cmd_contradictions(
+        cfg,
+        today,
+        Some(&scanned),
+        Some(&vec_map),
+        Some(&graph_res.code_nodes_out),
+    )?;
 
     let cap_json = if !skip_capsules {
         let c = capsules::cmd_build_capsules(cfg, 3, 25 * 1024, today, Some(&scanned))?;

@@ -3,6 +3,7 @@
 use crate::atomic::atomic_write;
 use crate::code_graph::{scan_code_graph, CodeNode};
 use crate::config::Config;
+use crate::hypergraph::extract_git_co_change_edges;
 use crate::ppr::{GraphFileEdge, GraphFileNode};
 use crate::scanner::{
     load_access_stats, scan_docs, split_stem_ext, DocNode, GraphEdge, ScanOutput,
@@ -33,9 +34,12 @@ pub struct BuildGraphResult {
     pub semantic_knn_edges: usize,
     pub imports_edges: usize,
     pub references_code_edges: usize,
+    pub co_change_edges: usize,
     pub confidence_counts: ConfidenceCounts,
     pub orphans: usize,
     pub disconnected_orphans: usize,
+    #[serde(skip)]
+    pub code_nodes_out: Vec<CodeNode>,
 }
 
 #[derive(Serialize)]
@@ -50,6 +54,7 @@ struct GraphStatsJson {
     semantic_knn_edges: usize,
     imports_edges: usize,
     references_code_edges: usize,
+    co_change_edges: usize,
     confidence_counts: ConfidenceCounts,
     orphans: usize,
     disconnected_orphans: usize,
@@ -182,16 +187,31 @@ pub fn cmd_build_graph(
         .filter(|e| e.relation == "references_code")
         .count();
 
+    let mut known_all: HashSet<String> = node_set.clone();
+    for cn in &code_scan.code_nodes {
+        known_all.insert(cn.rel_path.clone());
+    }
+    let mut existing_all_pairs = linked_pairs.clone();
+    for e in semantic_edges.iter().chain(code_scan.code_edges.iter()) {
+        existing_all_pairs.insert((e.source.clone(), e.target.clone()));
+        existing_all_pairs.insert((e.target.clone(), e.source.clone()));
+    }
+    let co_change_edge_vec =
+        extract_git_co_change_edges(&cfg.root_dir, &known_all, &existing_all_pairs, 150);
+    let co_change_edges = co_change_edge_vec.len();
+
     let mut all_edges: Vec<GraphEdge> = Vec::with_capacity(
         explicit_edges.len()
             + hebbian_edges.len()
             + semantic_edges.len()
-            + code_scan.code_edges.len(),
+            + code_scan.code_edges.len()
+            + co_change_edges,
     );
     all_edges.extend(explicit_edges.iter().cloned());
     all_edges.extend(hebbian_edges.iter().cloned());
     all_edges.extend(semantic_edges.iter().cloned());
     all_edges.extend(code_scan.code_edges.iter().cloned());
+    all_edges.extend(co_change_edge_vec);
 
     let mut conf_extracted = 0usize;
     let mut conf_inferred = 0usize;
@@ -330,6 +350,7 @@ pub fn cmd_build_graph(
             semantic_knn_edges: semantic_edges.len(),
             imports_edges,
             references_code_edges,
+            co_change_edges,
             confidence_counts: ConfidenceCounts {
                 extracted: conf_extracted,
                 inferred: conf_inferred,
@@ -367,7 +388,7 @@ pub fn cmd_build_graph(
         String::new(),
         format!("> Auto-compiled by `braingraph` on {}.", today.format("%Y-%m-%d")),
         format!(
-            "> Nodes: **{}** (docs `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`)",
+            "> Nodes: **{}** (docs `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, co_change `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`)",
             total_nodes,
             doc_count,
             code_count,
@@ -376,6 +397,7 @@ pub fn cmd_build_graph(
             explicit_edges.len(),
             imports_edges,
             references_code_edges,
+            co_change_edges,
             semantic_edges.len(),
             hebbian_edges.len(),
             conf_extracted,
@@ -492,6 +514,7 @@ pub fn cmd_build_graph(
         semantic_knn_edges: semantic_edges.len(),
         imports_edges,
         references_code_edges,
+        co_change_edges,
         confidence_counts: ConfidenceCounts {
             extracted: conf_extracted,
             inferred: conf_inferred,
@@ -499,5 +522,6 @@ pub fn cmd_build_graph(
         },
         orphans: editorial_orphans,
         disconnected_orphans,
+        code_nodes_out: sorted_code,
     })
 }

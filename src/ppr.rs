@@ -158,6 +158,15 @@ pub fn personalized_pagerank(
                     .or_default()
                     .push((e.source.as_str(), 0.20));
             }
+            "co_change" => {
+                let w = 0.45 * e.weight.unwrap_or(0.5);
+                adj.entry(e.source.as_str())
+                    .or_default()
+                    .push((e.target.as_str(), w));
+                adj.entry(e.target.as_str())
+                    .or_default()
+                    .push((e.source.as_str(), w));
+            }
             _ => {
                 adj.entry(e.source.as_str())
                     .or_default()
@@ -220,6 +229,57 @@ pub fn personalized_pagerank(
         out.insert(path.to_string(), (val * 10000.0).round() / 10000.0);
     }
     out
+}
+
+/// Cortical lateral inhibition: greedily pick top nodes while damping 1-hop neighbors.
+pub fn apply_lateral_inhibition(
+    ranked: Vec<(String, f64)>,
+    edges: &[GraphFileEdge],
+    top_k: usize,
+    lambda: f64,
+) -> Vec<(String, f64)> {
+    if ranked.len() <= 1 || top_k == 0 || lambda <= 0.0 {
+        return ranked.into_iter().take(top_k).collect();
+    }
+    let mut nbrs: HashMap<&str, Vec<&str>> = HashMap::new();
+    for e in edges {
+        nbrs.entry(e.source.as_str())
+            .or_default()
+            .push(e.target.as_str());
+        nbrs.entry(e.target.as_str())
+            .or_default()
+            .push(e.source.as_str());
+    }
+    let mut scores: HashMap<String, f64> = ranked.iter().cloned().collect();
+    let mut remaining: Vec<String> = ranked.into_iter().map(|(p, _)| p).collect();
+    let damp = (1.0 - lambda).clamp(0.25, 1.0);
+    let mut selected = Vec::with_capacity(top_k.min(remaining.len()));
+
+    while selected.len() < top_k && !remaining.is_empty() {
+        let best_idx = remaining
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let sa = scores.get(*a).copied().unwrap_or(0.0);
+                let sb = scores.get(*b).copied().unwrap_or(0.0);
+                sa.partial_cmp(&sb)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| b.cmp(a))
+            })
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let chosen = remaining.swap_remove(best_idx);
+        let chosen_sc = scores.get(&chosen).copied().unwrap_or(0.0);
+        if let Some(adj_list) = nbrs.get(chosen.as_str()) {
+            for &nb in adj_list {
+                if let Some(sc) = scores.get_mut(nb) {
+                    *sc = (*sc * damp * 10000.0).round() / 10000.0;
+                }
+            }
+        }
+        selected.push((chosen, chosen_sc));
+    }
+    selected
 }
 
 pub fn cmd_ppr(

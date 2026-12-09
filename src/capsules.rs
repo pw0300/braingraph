@@ -8,13 +8,19 @@ use once_cell::sync::Lazy;
 use rayon::prelude::*;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
 static SLUG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[^a-z0-9-]+").unwrap());
 static MD_LINK_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[([^\]]+)\]\([^\)]+\)").unwrap());
 static WS_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+static NUM_CLAIM_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:\$|₹|€|\b\d+(?:\.\d+)?\s*(?:%|days?|weeks?|ms|s)\b)").unwrap()
+});
+static DECISION_CUE_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:compromise|tradeoff|invariant|because|constraint|instead|never|must|supersedes?)\b").unwrap()
+});
 
 #[derive(Debug, Serialize)]
 pub struct CapsulesResult {
@@ -28,7 +34,7 @@ fn slugify(raw: &str, max_len: usize) -> String {
     s.trim_matches('-').chars().take(max_len).collect()
 }
 
-fn extract_capsule_summary(text: &str) -> (String, Vec<String>) {
+fn extract_capsule_summary(text: &str) -> (String, Vec<String>, Vec<String>) {
     let mut body = text;
     if let Some(rest) = text.strip_prefix("---") {
         if let Some(pos) = rest.find("\n---") {
@@ -37,34 +43,83 @@ fn extract_capsule_summary(text: &str) -> (String, Vec<String>) {
     }
     let mut headings = Vec::new();
     let mut summary = String::new();
-    for raw_line in body.lines() {
+    let mut scored_lines: Vec<(usize, String, HashSet<String>)> = Vec::new();
+
+    for raw_line in body.lines().take(260) {
         let s = raw_line.trim();
         if let Some(h) = s.strip_prefix("## ") {
             if headings.len() < 6 {
                 headings.push(h.trim().chars().take(80).collect());
             }
-        } else if summary.is_empty()
-            && !s.is_empty()
-            && !s.starts_with('#')
-            && !s.starts_with('|')
-            && !s.starts_with("---")
-            && !s.starts_with("```")
-            && !s.starts_with("<!--")
-        {
-            let clean1 = MD_LINK_RE.replace_all(s, "$1");
-            let clean2 = clean1.replace("[[", "").replace("]]", "");
-            summary = WS_RE
-                .replace_all(&clean2, " ")
-                .trim()
-                .chars()
-                .take(240)
-                .collect();
+            continue;
         }
-        if !summary.is_empty() && headings.len() >= 6 {
-            break;
+        if s.is_empty()
+            || s.starts_with('#')
+            || s.starts_with('|')
+            || s.starts_with("---")
+            || s.starts_with("```")
+            || s.starts_with("<!--")
+        {
+            continue;
+        }
+        let clean1 = MD_LINK_RE.replace_all(s, "$1");
+        let clean2 = clean1.replace("[[", "").replace("]]", "");
+        let compact: String = WS_RE
+            .replace_all(&clean2, " ")
+            .trim()
+            .chars()
+            .take(220)
+            .collect();
+        if summary.is_empty() {
+            summary = compact.clone();
+        }
+        if compact.len() < 24 {
+            continue;
+        }
+        let mut sc = 0usize;
+        if NUM_CLAIM_RE.is_match(&compact) {
+            sc += 3;
+        }
+        if compact.contains('`') {
+            sc += 2;
+        }
+        if DECISION_CUE_RE.is_match(&compact) {
+            sc += 3;
+        }
+        let toks: HashSet<String> = compact
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() >= 4)
+            .map(|w| w.to_string())
+            .collect();
+        if toks.len() >= 6 {
+            sc += 1;
+        }
+        if sc >= 3 {
+            scored_lines.push((sc, compact, toks));
         }
     }
-    (summary, headings)
+
+    scored_lines.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut key_signals = Vec::new();
+    let mut picked_toks: Vec<HashSet<String>> = Vec::new();
+    for (_, cand, toks) in scored_lines {
+        if cand == summary {
+            continue;
+        }
+        let redundant = picked_toks.iter().any(|pt| {
+            let un = pt.union(&toks).count().max(1);
+            (pt.intersection(&toks).count() as f64 / un as f64) >= 0.55
+        });
+        if !redundant {
+            key_signals.push(cand);
+            picked_toks.push(toks);
+            if key_signals.len() >= 3 {
+                break;
+            }
+        }
+    }
+    (summary, headings, key_signals)
 }
 
 pub fn cmd_build_capsules(
@@ -164,7 +219,7 @@ pub fn cmd_build_capsules(
                 return 0;
             };
             let text = String::from_utf8_lossy(&raw);
-            let (summary, headings) = extract_capsule_summary(&text);
+            let (summary, headings, key_signals) = extract_capsule_summary(&text);
             let stem = Path::new(&n.rel_path)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -193,6 +248,9 @@ pub fn cmd_build_capsules(
             ];
             if !headings.is_empty() {
                 lines.push(format!("- **Sections:** {}", headings.join(" · ")));
+            }
+            for sig in key_signals {
+                lines.push(format!("- **Signal:** {}", sig));
             }
             lines.push(String::new());
             lines.truncate(25);

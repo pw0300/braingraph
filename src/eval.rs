@@ -119,7 +119,7 @@ pub fn cmd_eval(cfg: &Config, suite_path: &Path) -> Result<EvalReport, String> {
             &q.forbidden_superseded_paths,
         ));
 
-        let rec = cmd_recall(cfg, &q.query, 8, false, false)?;
+        let rec = cmd_recall(cfg, &q.query, 8, false, false, false)?;
         let ppr_paths: Vec<String> = rec.hits.into_iter().map(|h| h.path).collect();
         ppr_rows.push(score_ranked(
             &ppr_paths,

@@ -2,12 +2,12 @@
 
 use crate::config::Config;
 use crate::scanner::{
-    extract_markdown_links, iter_markdown_files, rel_posix, split_stem_ext, strip_code_spans,
-    L1_MAX_BYTES, L1_MAX_LINES,
+    build_stem_lookup, extract_markdown_links, iter_markdown_files, parse_frontmatter, rel_posix,
+    resolve_target, split_stem_ext, strip_code_spans, L1_MAX_BYTES, L1_MAX_LINES,
 };
 use rayon::prelude::*;
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
@@ -25,12 +25,70 @@ pub struct LintResult {
     pub pages_scanned: usize,
     pub broken_links: Vec<(String, String)>,
     pub l1_violations: Vec<L1Violation>,
+    pub supersession_cycles: Vec<Vec<String>>,
 }
 
 impl LintResult {
     pub fn total_findings(&self) -> usize {
-        self.broken_links.len() + self.l1_violations.len()
+        self.broken_links.len() + self.l1_violations.len() + self.supersession_cycles.len()
     }
+}
+
+fn find_supersession_cycles(edges: &[(String, String)]) -> Vec<Vec<String>> {
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (src, tgt) in edges {
+        adj.entry(src.clone()).or_default().push(tgt.clone());
+    }
+    let mut state: HashMap<String, u8> = HashMap::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut cycles: Vec<Vec<String>> = Vec::new();
+    let mut seen_sigs: HashSet<String> = HashSet::new();
+
+    fn dfs(
+        u: &str,
+        adj: &BTreeMap<String, Vec<String>>,
+        state: &mut HashMap<String, u8>,
+        stack: &mut Vec<String>,
+        cycles: &mut Vec<Vec<String>>,
+        seen_sigs: &mut HashSet<String>,
+    ) {
+        state.insert(u.to_string(), 1);
+        stack.push(u.to_string());
+        if let Some(nbrs) = adj.get(u) {
+            for v in nbrs {
+                let st = state.get(v).copied().unwrap_or(0);
+                if st == 0 {
+                    dfs(v, adj, state, stack, cycles, seen_sigs);
+                } else if st == 1 {
+                    if let Some(pos) = stack.iter().position(|x| x == v) {
+                        let mut cyc: Vec<String> = stack[pos..].to_vec();
+                        cyc.push(v.clone());
+                        let sig = cyc.join(" -> ");
+                        if seen_sigs.insert(sig) {
+                            cycles.push(cyc);
+                        }
+                    }
+                }
+            }
+        }
+        stack.pop();
+        state.insert(u.to_string(), 2);
+    }
+
+    let roots: Vec<String> = adj.keys().cloned().collect();
+    for r in roots {
+        if state.get(&r).copied().unwrap_or(0) == 0 {
+            dfs(
+                &r,
+                &adj,
+                &mut state,
+                &mut stack,
+                &mut cycles,
+                &mut seen_sigs,
+            );
+        }
+    }
+    cycles
 }
 
 pub fn check_l1_memory(mem_dir: Option<&Path>) -> Vec<L1Violation> {
@@ -126,19 +184,34 @@ fn build_valid_targets(cfg: &Config, md_files: &[std::path::PathBuf]) -> HashSet
     stems
 }
 
+type PerFileLint = (Vec<(String, String)>, Option<(String, String)>);
+
 pub fn run_lint(cfg: &Config) -> LintResult {
     let files = iter_markdown_files(cfg);
     let stems = build_valid_targets(cfg, &files);
+    let repo_rels: Vec<String> = files.iter().map(|p| rel_posix(&cfg.root_dir, p)).collect();
+    let doc_lookup = build_stem_lookup(&repo_rels);
 
-    let per_file: Vec<Vec<(String, String)>> = files
+    let per_file: Vec<PerFileLint> = files
         .par_iter()
         .map(|p| {
             let mut local_broken = Vec::new();
+            let mut local_sup = None;
             let Ok(raw) = fs::read(p) else {
-                return local_broken;
+                return (local_broken, local_sup);
             };
             let text = String::from_utf8_lossy(&raw);
             let rel = rel_posix(&cfg.root_dir, p);
+            let fm = parse_frontmatter(&text);
+            if let Some(sup_raw) = fm.get("superseded_by") {
+                if !sup_raw.trim().is_empty() {
+                    if let Some(tgt) = resolve_target(sup_raw, &doc_lookup) {
+                        if tgt != rel {
+                            local_sup = Some((rel.clone(), tgt));
+                        }
+                    }
+                }
+            }
             let clean = strip_code_spans(&text);
             for target in extract_markdown_links(&rel, &clean) {
                 let (no_ext, _) = split_stem_ext(&target);
@@ -155,17 +228,26 @@ pub fn run_lint(cfg: &Config) -> LintResult {
                     local_broken.push((rel.clone(), target));
                 }
             }
-            local_broken
+            (local_broken, local_sup)
         })
         .collect();
 
-    let mut broken_links: Vec<(String, String)> = per_file.into_iter().flatten().collect();
+    let mut broken_links: Vec<(String, String)> = Vec::new();
+    let mut sup_edges: Vec<(String, String)> = Vec::new();
+    for (b, s) in per_file {
+        broken_links.extend(b);
+        if let Some(edge) = s {
+            sup_edges.push(edge);
+        }
+    }
     broken_links.sort();
+    let supersession_cycles = find_supersession_cycles(&sup_edges);
 
     let l1_violations = check_l1_memory(cfg.memory_dir.as_deref());
     LintResult {
         pages_scanned: files.len(),
         broken_links,
         l1_violations,
+        supersession_cycles,
     }
 }

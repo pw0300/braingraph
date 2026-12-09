@@ -2,7 +2,7 @@
 
 use crate::atomic::atomic_write;
 use crate::config::Config;
-use crate::ppr::{personalized_pagerank, GraphFileNode};
+use crate::ppr::{apply_lateral_inhibition, personalized_pagerank, GraphFileNode};
 use crate::topology::load_full_graph;
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -223,6 +223,7 @@ pub fn cmd_recall(
     top_k: usize,
     include_capsules: bool,
     log_access: bool,
+    diverse: bool,
 ) -> Result<RecallResult, String> {
     let gf = load_full_graph(&cfg.graph_json_path())?;
     let mut node_map: HashMap<String, GraphFileNode> = HashMap::with_capacity(gf.nodes.len());
@@ -274,7 +275,12 @@ pub fn cmd_recall(
             .unwrap_or(Ordering::Equal)
             .then_with(|| a.0.cmp(&b.0))
     });
-    ranked.truncate(top_k);
+    let ranked = if diverse {
+        apply_lateral_inhibition(ranked, &gf.edges, top_k, 0.25)
+    } else {
+        ranked.truncate(top_k);
+        ranked
+    };
 
     let top_paths: Vec<String> = ranked.iter().map(|(p, _)| p.clone()).collect();
     if log_access && top_paths.len() >= 2 {
