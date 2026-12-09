@@ -62,6 +62,16 @@ pub struct TopologicalHole {
     pub code_relation: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct TicketDriftHole {
+    pub ticket: String,
+    pub code: String,
+    pub doc: Option<String>,
+    pub drift_kind: String,
+    pub ticket_date: String,
+    pub doc_date: Option<String>,
+}
+
 pub type FormanRicciResult = (HashMap<(String, String), i64>, Vec<CurvatureBridge>);
 
 pub struct TopologyReport {
@@ -71,6 +81,7 @@ pub struct TopologyReport {
     pub edge_curvatures: HashMap<(String, String), i64>,
     pub curvature_bridges: Vec<CurvatureBridge>,
     pub h1_holes: Vec<TopologicalHole>,
+    pub ticket_drift_holes: Vec<TicketDriftHole>,
 }
 
 /// Compute Augmented Forman-Ricci Curvature: FRC(e) = 4 - deg(u) - deg(v) + 3 * triangles(e).
@@ -234,10 +245,140 @@ pub fn detect_h1_doc_code_holes(
     holes
 }
 
+/// Detect 3-way Tickets <-> Code <-> Docs drift:
+/// `stale_doc_for_ticket` (ticket updated after linked doc without doc<->ticket link)
+/// and `undocumented_ticket` (ticket touches code referenced by zero active non-ticket docs).
+pub fn detect_ticket_drift_holes(
+    nodes: &[GraphFileNode],
+    edges: &[GraphFileEdge],
+) -> Vec<TicketDriftHole> {
+    let mut active_tickets: HashMap<&str, &GraphFileNode> = HashMap::new();
+    let mut active_docs: HashMap<&str, &GraphFileNode> = HashMap::new();
+
+    for n in nodes {
+        if n.kind != "doc"
+            || matches!(
+                n.status.to_lowercase().as_str(),
+                "superseded" | "retired" | "deprecated"
+            )
+            || n.category == "archives"
+        {
+            continue;
+        }
+        if n.category == "tickets" {
+            active_tickets.insert(n.path.as_str(), n);
+        } else {
+            active_docs.insert(n.path.as_str(), n);
+        }
+    }
+    if active_tickets.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ticket_to_codes: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut code_to_docs: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut doc_ticket_links: HashSet<(&str, &str)> = HashSet::new();
+
+    for e in edges {
+        match e.relation.as_str() {
+            "implements_ticket" => {
+                if active_tickets.contains_key(e.target.as_str()) {
+                    ticket_to_codes
+                        .entry(e.target.as_str())
+                        .or_default()
+                        .push(e.source.as_str());
+                }
+            }
+            "references_code" => {
+                if active_tickets.contains_key(e.source.as_str()) {
+                    ticket_to_codes
+                        .entry(e.source.as_str())
+                        .or_default()
+                        .push(e.target.as_str());
+                } else if active_docs.contains_key(e.source.as_str()) {
+                    code_to_docs
+                        .entry(e.target.as_str())
+                        .or_default()
+                        .push(e.source.as_str());
+                }
+            }
+            "links_to" | "supersedes" | "hebbian_co" => {
+                doc_ticket_links.insert((e.source.as_str(), e.target.as_str()));
+                doc_ticket_links.insert((e.target.as_str(), e.source.as_str()));
+            }
+            _ => {}
+        }
+    }
+
+    let mut holes = Vec::new();
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+
+    let mut tk_keys: Vec<&str> = ticket_to_codes.keys().copied().collect();
+    tk_keys.sort_unstable();
+
+    for tk_path in tk_keys {
+        let tk_node = active_tickets[tk_path];
+        let mut codes = ticket_to_codes[tk_path].clone();
+        codes.sort_unstable();
+        codes.dedup();
+
+        for code_path in codes {
+            match code_to_docs.get(code_path) {
+                None => {
+                    let sig = (tk_path.to_string(), code_path.to_string(), String::new());
+                    if seen.insert(sig) {
+                        holes.push(TicketDriftHole {
+                            ticket: tk_path.to_string(),
+                            code: code_path.to_string(),
+                            doc: None,
+                            drift_kind: "undocumented_ticket".to_string(),
+                            ticket_date: tk_node.date.clone(),
+                            doc_date: None,
+                        });
+                    }
+                }
+                Some(docs_for_code) => {
+                    for &doc_path in docs_for_code {
+                        if doc_ticket_links.contains(&(doc_path, tk_path)) {
+                            continue;
+                        }
+                        let doc_node = active_docs[doc_path];
+                        if !tk_node.date.is_empty()
+                            && !doc_node.date.is_empty()
+                            && tk_node.date > doc_node.date
+                        {
+                            let sig = (
+                                tk_path.to_string(),
+                                code_path.to_string(),
+                                doc_path.to_string(),
+                            );
+                            if seen.insert(sig) {
+                                holes.push(TicketDriftHole {
+                                    ticket: tk_path.to_string(),
+                                    code: code_path.to_string(),
+                                    doc: Some(doc_path.to_string()),
+                                    drift_kind: "stale_doc_for_ticket".to_string(),
+                                    ticket_date: tk_node.date.clone(),
+                                    doc_date: Some(doc_node.date.clone()),
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            if holes.len() >= 25 {
+                return holes;
+            }
+        }
+    }
+    holes
+}
+
 fn edge_affinity(e: &GraphFileEdge) -> f64 {
     match e.relation.as_str() {
         "supersedes" => 2.5,
         "imports" => 1.8,
+        "implements_ticket" => 1.6,
         "links_to" => 1.3,
         "references_code" => 1.1,
         "hebbian_co" => 0.9 * e.weight.unwrap_or(0.6),
@@ -256,6 +397,7 @@ pub fn analyze_topology(nodes: &[GraphFileNode], edges: &[GraphFileEdge]) -> Top
             edge_curvatures: HashMap::new(),
             curvature_bridges: Vec::new(),
             h1_holes: Vec::new(),
+            ticket_drift_holes: Vec::new(),
         };
     }
 
@@ -468,6 +610,7 @@ pub fn analyze_topology(nodes: &[GraphFileNode], edges: &[GraphFileEdge]) -> Top
 
     let (edge_curvatures, curvature_bridges) = compute_forman_ricci(edges);
     let h1_holes = detect_h1_doc_code_holes(nodes, edges);
+    let ticket_drift_holes = detect_ticket_drift_holes(nodes, edges);
 
     TopologyReport {
         communities,
@@ -476,6 +619,7 @@ pub fn analyze_topology(nodes: &[GraphFileNode], edges: &[GraphFileEdge]) -> Top
         edge_curvatures,
         curvature_bridges,
         h1_holes,
+        ticket_drift_holes,
     }
 }
 

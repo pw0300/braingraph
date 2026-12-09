@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::memory_ops::{cmd_forget, cmd_remember};
 use crate::run_refresh;
 use crate::search::{cmd_recall, fts_bm25_search};
+use crate::tickets::{cmd_sync_tickets, SyncRequest};
 use crate::topology::{cmd_context, cmd_explain, cmd_path};
 use crate::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::Local;
@@ -146,6 +147,23 @@ pub fn tool_definitions() -> Value {
                     "superseded_by": { "type": "string", "description": "Optional replacement [[wikilink]] or relative path" }
                 },
                 "required": ["target"]
+            }
+        },
+        {
+            "name": "bg_sync_tickets",
+            "description": "Sync external tickets (Jira REST/ADF, Linear GraphQL JSON, GitHub JSON, Generic JSON) into read-only Markdown sources and optionally refresh the 3-way graph.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "provider": { "type": "string", "enum": ["jira", "linear", "github", "generic"], "description": "Ticket tracker format" },
+                    "file": { "type": "string", "description": "Optional path to exported tracker JSON file" },
+                    "payload_json": { "type": "string", "description": "Optional inline JSON payload string (no network needed)" },
+                    "jql": { "type": "string", "description": "Optional JQL query for live Jira sync" },
+                    "repo": { "type": "string", "description": "Optional owner/repo slug for live GitHub issue sync" },
+                    "prefix": { "type": "string", "default": "GH", "description": "ID prefix for GitHub issues" },
+                    "refresh": { "type": "boolean", "default": true, "description": "Re-run full graph + drift refresh after writing ticket snapshots" }
+                },
+                "required": ["provider"]
             }
         }
     ])
@@ -355,6 +373,37 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
             let reason = s_arg(args, "reason");
             let superseded_by = args.get("superseded_by").and_then(|v| v.as_str());
             match cmd_forget(cfg, target, reason, superseded_by, today) {
+                Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                Err(e) => err_tool(id, e),
+            }
+        }
+        "bg_sync_tickets" => {
+            let provider = s_arg(args, "provider");
+            let file_path = args
+                .get("file")
+                .and_then(|v| v.as_str())
+                .map(std::path::Path::new);
+            let payload_json = args.get("payload_json").and_then(|v| v.as_str());
+            let jql = args.get("jql").and_then(|v| v.as_str());
+            let repo = args.get("repo").and_then(|v| v.as_str());
+            let prefix = args.get("prefix").and_then(|v| v.as_str()).unwrap_or("GH");
+            let do_refresh = args
+                .get("refresh")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            match cmd_sync_tickets(
+                cfg,
+                &SyncRequest {
+                    provider,
+                    file_path,
+                    payload_json,
+                    jql,
+                    repo,
+                    prefix,
+                    auto_refresh: do_refresh,
+                },
+                today,
+            ) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }

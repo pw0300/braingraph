@@ -268,7 +268,7 @@ pub fn infer_category_and_domain(rel_path: &str, fm: &HashMap<String, String>) -
 
 pub fn half_life_for(category: &str) -> f64 {
     match category {
-        "projects" | "specs" => 90.0,
+        "projects" | "specs" | "tickets" => 90.0,
         "meta" | "architecture" => 365.0,
         "archives" => 60.0,
         _ => 180.0,
@@ -279,6 +279,7 @@ pub fn tier_weight_for(category: &str) -> f64 {
     match category {
         "meta" | "architecture" => 20.0,
         "projects" | "specs" => 18.0,
+        "tickets" => 16.0,
         "areas" => 15.0,
         "archives" => 5.0,
         _ => 12.0,
@@ -308,6 +309,8 @@ pub fn split_stem_ext(rel_posix: &str) -> (&str, Option<&str>) {
 pub fn iter_markdown_files(cfg: &Config) -> Vec<PathBuf> {
     let mut results = Vec::new();
     let mut seen = HashSet::new();
+    let out_prefix = format!("{}/", cfg.output_rel);
+    let sources_prefix = format!("{}/sources/", cfg.output_rel);
     for base in &cfg.docs_dirs {
         if !base.is_dir() {
             continue;
@@ -331,9 +334,35 @@ pub fn iter_markdown_files(cfg: &Config) -> Vec<PathBuf> {
                 continue;
             }
             let rel = rel_posix(&cfg.root_dir, p);
-            if rel.starts_with(&format!("{}/", cfg.output_rel)) {
+            if rel.starts_with(&out_prefix) && !rel.starts_with(&sources_prefix) {
                 continue;
             }
+            if seen.insert(rel) {
+                results.push(p.to_path_buf());
+            }
+        }
+    }
+    let src_dir = cfg.sources_dir();
+    if src_dir.is_dir() {
+        let walker = WalkDir::new(&src_dir).into_iter().filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            if e.file_type().is_dir() {
+                let name = e.file_name().to_string_lossy();
+                return !name.starts_with('.');
+            }
+            true
+        });
+        for entry in walker.flatten() {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let p = entry.path();
+            if p.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            let rel = rel_posix(&cfg.root_dir, p);
             if seen.insert(rel) {
                 results.push(p.to_path_buf());
             }

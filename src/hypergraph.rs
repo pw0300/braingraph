@@ -1,9 +1,14 @@
 //! Git Commit Co-Change Hypergraph with 1/(|e|-1) hyperedge projection and homeostatic downscaling.
 
 use crate::scanner::GraphEdge;
+use once_cell::sync::Lazy;
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
+
+static TICKET_KEY_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b([A-Z]{2,10}-\d+)\b").unwrap());
+static GH_ISSUE_HASH_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:^|[\s(\[])#(\d+)\b").unwrap());
 
 const MAX_COMMIT_FILES: usize = 15;
 const MIN_WEIGHT: f64 = 0.25;
@@ -127,5 +132,110 @@ pub fn extract_git_co_change_edges(
             break;
         }
     }
+    edges
+}
+
+/// Extract deterministic `EXTRACTED` `implements_ticket` edges from git commits referencing synced tickets.
+pub fn extract_git_ticket_edges(
+    root_dir: &Path,
+    ticket_id_to_path: &HashMap<String, String>,
+    known_code: &HashSet<String>,
+    max_commits: usize,
+) -> Vec<GraphEdge> {
+    if ticket_id_to_path.is_empty() || known_code.is_empty() || !root_dir.join(".git").exists() {
+        return Vec::new();
+    }
+    let n_arg = max_commits.max(1).to_string();
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(root_dir)
+        .args([
+            "log",
+            "-n",
+            &n_arg,
+            "--name-only",
+            "--pretty=format:---COMMIT---%n%s %b%n---FILES---",
+        ])
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let mut edges: Vec<GraphEdge> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    let mut cur_tickets: Vec<String> = Vec::new();
+    let mut cur_files: Vec<String> = Vec::new();
+    let mut in_files = false;
+
+    let flush_commit = |tickets: &mut Vec<String>,
+                        files: &mut Vec<String>,
+                        edges: &mut Vec<GraphEdge>,
+                        seen: &mut HashSet<(String, String)>| {
+        for tk_path in tickets.iter() {
+            for code_rel in files.iter() {
+                let k = (code_rel.clone(), tk_path.clone());
+                if seen.insert(k) {
+                    edges.push(GraphEdge {
+                        source: code_rel.clone(),
+                        target: tk_path.clone(),
+                        relation: "implements_ticket".to_string(),
+                        weight: Some(1.0),
+                        confidence: "EXTRACTED".to_string(),
+                        curvature: None,
+                    });
+                }
+            }
+        }
+        tickets.clear();
+        files.clear();
+    };
+
+    for raw in stdout.lines() {
+        let ln = raw.trim();
+        if ln == "---COMMIT---" {
+            flush_commit(&mut cur_tickets, &mut cur_files, &mut edges, &mut seen);
+            in_files = false;
+            continue;
+        }
+        if ln == "---FILES---" {
+            in_files = true;
+            continue;
+        }
+        if ln.is_empty() {
+            continue;
+        }
+        if in_files {
+            let norm = ln.replace('\\', "/");
+            if known_code.contains(&norm) && !cur_files.contains(&norm) {
+                cur_files.push(norm);
+            }
+        } else {
+            for cap in TICKET_KEY_RE.captures_iter(ln) {
+                if let Some(m) = cap.get(1) {
+                    if let Some(tp) = ticket_id_to_path.get(m.as_str()) {
+                        if !cur_tickets.contains(tp) {
+                            cur_tickets.push(tp.clone());
+                        }
+                    }
+                }
+            }
+            for cap in GH_ISSUE_HASH_RE.captures_iter(ln) {
+                if let Some(m) = cap.get(1) {
+                    let key = format!("GH-{}", m.as_str());
+                    if let Some(tp) = ticket_id_to_path.get(&key) {
+                        if !cur_tickets.contains(tp) {
+                            cur_tickets.push(tp.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    flush_commit(&mut cur_tickets, &mut cur_files, &mut edges, &mut seen);
     edges
 }

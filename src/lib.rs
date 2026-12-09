@@ -14,6 +14,7 @@ pub mod ppr;
 pub mod scanner;
 pub mod search;
 pub mod setup;
+pub mod tickets;
 pub mod topology;
 pub mod traces;
 pub mod vectors;

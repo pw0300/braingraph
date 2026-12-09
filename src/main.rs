@@ -7,6 +7,7 @@ use braingraph::memory_ops::{cmd_forget, cmd_remember};
 use braingraph::run_refresh;
 use braingraph::search::{cmd_recall, fts_bm25_search};
 use braingraph::setup::cmd_setup;
+use braingraph::tickets::{cmd_sync_tickets, SyncRequest};
 use braingraph::topology::{cmd_context, cmd_explain, cmd_path, cmd_render_html};
 use braingraph::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::Local;
@@ -175,6 +176,28 @@ enum Command {
         #[arg(long)]
         no_code: bool,
     },
+    /// Sync external issue tracker tickets (Jira, Linear, GitHub, Generic JSON) into Markdown sources
+    Sync {
+        /// Tracker provider: jira | linear | github | generic
+        provider: String,
+        /// Offline JSON file (Jira REST/ADF, Linear GraphQL, `gh issue list --json`, or Generic JSON)
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Optional JQL filter when polling live Jira API
+        #[arg(long)]
+        jql: Option<String>,
+        /// Optional `owner/repo` slug for live GitHub Issues fetch
+        #[arg(long)]
+        repo: Option<String>,
+        /// Ticket ID prefix for GitHub issues (default: GH -> GH-42)
+        #[arg(long, default_value = "GH")]
+        prefix: String,
+        /// Skip full graph refresh after writing `.braingraph/sources/<provider>/*.md`
+        #[arg(long)]
+        no_refresh: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -239,6 +262,31 @@ fn watch_fingerprint(cfg: &Config) -> (usize, u64) {
             }
         }
     }
+    let src_dir = cfg.sources_dir();
+    if src_dir.is_dir() {
+        for e in walkdir::WalkDir::new(&src_dir)
+            .into_iter()
+            .filter_entry(|d| {
+                d.depth() == 0
+                    || !d.file_type().is_dir()
+                    || !d.file_name().to_string_lossy().starts_with('.')
+            })
+            .flatten()
+        {
+            if e.file_type().is_file()
+                && e.path().extension().and_then(|s| s.to_str()) == Some("md")
+            {
+                count += 1;
+                if let Ok(meta) = e.metadata() {
+                    if let Ok(mt) = meta.modified() {
+                        if let Ok(secs) = mt.duration_since(std::time::UNIX_EPOCH) {
+                            max_mtime = max_mtime.max(secs.as_secs());
+                        }
+                    }
+                }
+            }
+        }
+    }
     (count, max_mtime)
 }
 
@@ -296,10 +344,11 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
                 println!(
-                    "refresh ({:.2}s): nodes={} (docs={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), bridges={}, h1_holes={}, contradictions={}, html_nodes={}",
+                    "refresh ({:.2}s): nodes={} (docs={}, tickets={}, code={}), communities={}, edges={} (EXTRACTED={}, INFERRED={}, AMBIGUOUS={}), bridges={}, h1_holes={}, ticket_drift={}, contradictions={}, html_nodes={}",
                     res.elapsed_s,
                     res.build_graph.nodes,
                     res.build_graph.doc_nodes,
+                    res.build_graph.ticket_nodes,
                     res.build_graph.code_nodes,
                     res.build_graph.communities,
                     res.build_graph.edges,
@@ -308,6 +357,7 @@ fn main() {
                     res.build_graph.confidence_counts.ambiguous,
                     res.build_graph.bottleneck_bridges,
                     res.build_graph.h1_holes,
+                    res.build_graph.ticket_drift_holes,
                     res.contradictions_candidates,
                     res.html_nodes
                 );
@@ -640,6 +690,44 @@ fn main() {
                         Err(e) => eprintln!("watch refresh error: {}", e),
                     }
                 }
+            }
+        }
+        Command::Sync {
+            provider,
+            file,
+            jql,
+            repo,
+            prefix,
+            no_refresh,
+            json,
+        } => {
+            let res = cmd_sync_tickets(
+                &cfg,
+                &SyncRequest {
+                    provider: &provider,
+                    file_path: file.as_deref(),
+                    payload_json: None,
+                    jql: jql.as_deref(),
+                    repo: repo.as_deref(),
+                    prefix: &prefix,
+                    auto_refresh: !no_refresh,
+                },
+                today,
+            )
+            .unwrap_or_else(|e| die(e));
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            } else {
+                println!(
+                    "synced {} {} ticket(s) (created={}, updated={}, retired_or_superseded={}, refreshed={}) -> {}",
+                    res.synced,
+                    res.provider,
+                    res.created,
+                    res.updated,
+                    res.retired_or_superseded,
+                    res.refreshed,
+                    res.output_dir
+                );
             }
         }
     }

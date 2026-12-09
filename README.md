@@ -110,7 +110,7 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 }
 ```
 
-### Exposed MCP Tools (11 Built-In)
+### Exposed MCP Tools (12 Built-In)
 
 | Tool | Purpose |
 |---|---|
@@ -123,6 +123,7 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 | `bg_record_trace` | Atomically append an Ideal-vs-Compromise row to `decision-traces.md` |
 | `bg_remember` | Capture a crisp Markdown memory note and upsert SQLite FTS5 immediately |
 | `bg_forget` | Non-destructively mark a memory/doc `retired` or `superseded` + patch `graph.json` |
+| `bg_sync_tickets` | Sync Jira/Linear/GitHub/Generic tickets into `.braingraph/sources/` for 3-way drift detection |
 | `bg_health` | Doc/code/community counts, orphans, duplicate stems, and L1 budget checks |
 | `bg_refresh` | Re-scan docs + code and recompile FTS5, graph, contradictions, capsules, HTML |
 
@@ -146,10 +147,23 @@ braingraph render-html [--out path/to/graph.html]
 braingraph setup <claude|cursor|vscode|print> [--write] [--global-bin] [--json]
 braingraph remember "<fact>" [--topic X] [--tag T]... [--json]
 braingraph forget <target> [--reason "..."] [--superseded-by X] [--json]
+braingraph sync <jira|linear|github|generic> [--file path.json] [--jql "..."] [--repo owner/repo] [--no-refresh] [--json]
 braingraph watch [--interval 3] [--once] [--skip-capsules] [--no-code]
 braingraph eval --suite benchmark.json [--json]
 braingraph mcp
 ```
+
+### Offline or Live 3-Way `Tickets <-> Docs <-> Code` Sync
+
+```bash
+# Sync Jira JSON export (handles Atlassian ADF descriptions + duplicate issuelinks)
+braingraph sync jira --file examples/sample-tickets-jira.json
+
+# Or pull directly from GitHub CLI / Linear / Jira API:
+braingraph sync github --repo my-org/my-repo
+```
+
+BrainGraph stores synced tickets under `.braingraph/sources/<provider>/`, links commits referencing `PROJ-101` or `#42` directly to modified source files (`implements_ticket`), flags numeric drift between tickets and PRDs (`ticket-vs-doc`), and surfaces 3-way `Tickets <-> Code <-> Docs` holes in `.braingraph/HUBS.md`.
 
 ---
 

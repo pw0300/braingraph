@@ -17,6 +17,8 @@ pub struct GraphFileNode {
     pub lang: Option<String>,
     #[serde(default = "default_status")]
     pub status: String,
+    #[serde(default)]
+    pub date: String,
     #[serde(default = "default_decay")]
     pub decay_score: f64,
     #[serde(default)]
@@ -169,6 +171,19 @@ pub fn personalized_pagerank(
                 adj.entry(e.target.as_str())
                     .or_default()
                     .push((e.source.as_str(), 0.20 * cm));
+            }
+            "implements_ticket" => {
+                let cm = match e.curvature {
+                    Some(c) if c <= -4 => 1.12,
+                    Some(c) if c >= 6 => 0.88,
+                    _ => 1.0,
+                };
+                adj.entry(e.source.as_str())
+                    .or_default()
+                    .push((e.target.as_str(), 0.85 * cm));
+                adj.entry(e.target.as_str())
+                    .or_default()
+                    .push((e.source.as_str(), 0.85 * cm));
             }
             "co_change" => {
                 let cm = match e.curvature {

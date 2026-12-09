@@ -1,7 +1,7 @@
 use braingraph::audit::cmd_audit;
 use braingraph::config::{cmd_init, Config};
 use braingraph::eval::cmd_eval;
-use braingraph::hypergraph::extract_git_co_change_edges;
+use braingraph::hypergraph::{extract_git_co_change_edges, extract_git_ticket_edges};
 use braingraph::lint::run_lint;
 use braingraph::mcp::handle_jsonrpc_value;
 use braingraph::memory_ops::{cmd_forget, cmd_remember};
@@ -10,6 +10,10 @@ use braingraph::run_refresh;
 use braingraph::scanner::compute_decay_score;
 use braingraph::search::{cmd_recall, fts_bm25_search};
 use braingraph::setup::cmd_setup;
+use braingraph::tickets::{
+    cmd_sync_tickets, parse_generic_json, parse_github_json, parse_jira_json, parse_linear_json,
+    SyncRequest,
+};
 use braingraph::topology::{
     cmd_context, cmd_explain, cmd_path, cmd_render_html, compute_forman_ricci,
     detect_h1_doc_code_holes,
@@ -179,7 +183,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     )
     .unwrap();
     let tools = list_rpc["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 12);
 
     let health_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bg_health", "arguments": {}}})).unwrap();
     let txt = health_rpc["result"]["content"][0]["text"].as_str().unwrap();
@@ -351,6 +355,7 @@ fn test_v03_topology_and_day1_ergonomics() {
         category: "specs".to_string(),
         lang: None,
         status: "active".to_string(),
+        date: String::new(),
         decay_score: 80.0,
         title: p.to_string(),
         inbound: 0,
@@ -456,6 +461,221 @@ fn test_v03_topology_and_day1_ergonomics() {
     .unwrap();
     let fgt_txt = fgt_rpc["result"]["content"][0]["text"].as_str().unwrap();
     assert!(fgt_txt.contains("\"new_status\": \"retired\""));
+}
+
+#[test]
+fn test_v04_tickets_sync_commit_links_contradictions_and_3way_drift() {
+    let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
+
+    // 1. Offline multi-provider adapters (Jira ADF, Linear, GitHub, Generic)
+    let jira_val = json!({
+        "issues": [
+            {
+                "key": "PROJ-101",
+                "fields": {
+                    "summary": "Reduce checkout refund grace window",
+                    "status": {"name": "Done"},
+                    "updated": "2026-12-08T10:00:00Z",
+                    "labels": ["billing"],
+                    "description": {
+                        "type": "doc",
+                        "content": [{
+                            "type": "paragraph",
+                            "content": [{
+                                "type": "text",
+                                "text": "Checkout refund grace window is 14 days for enterprise billing accounts."
+                            }]
+                        }]
+                    }
+                }
+            },
+            {
+                "key": "PROJ-102",
+                "fields": {
+                    "summary": "Legacy refund proposal",
+                    "status": {"name": "Closed"},
+                    "resolution": {"name": "Duplicate"},
+                    "updated": "2026-12-01T09:00:00Z",
+                    "description": "Replaced by PROJ-101",
+                    "issuelinks": [{
+                        "type": {"name": "Duplicate", "outward": "duplicates"},
+                        "outwardIssue": {"key": "PROJ-101"}
+                    }]
+                }
+            }
+        ]
+    });
+    let jira_recs = parse_jira_json(&jira_val, today).unwrap();
+    assert_eq!(jira_recs.len(), 2);
+    assert_eq!(jira_recs[0].lifecycle_status, "active");
+    assert!(jira_recs[0].body.contains("14 days"));
+    assert_eq!(jira_recs[1].lifecycle_status, "superseded");
+    assert_eq!(jira_recs[1].superseded_by.as_deref(), Some("PROJ-101"));
+
+    let linear_val = json!({
+        "data": {
+            "issues": {
+                "nodes": [{
+                    "identifier": "ENG-7",
+                    "title": "Archive old webhook runner",
+                    "state": {"name": "Canceled", "type": "canceled"},
+                    "updatedAt": "2026-12-05T08:00:00Z",
+                    "labels": {"nodes": [{"name": "infra"}]}
+                }]
+            }
+        }
+    });
+    let lin_recs = parse_linear_json(&linear_val, today).unwrap();
+    assert_eq!(lin_recs[0].id, "ENG-7");
+    assert_eq!(lin_recs[0].lifecycle_status, "retired");
+
+    let gh_val = json!([{
+        "number": 42,
+        "title": "Fix retry backoff cap",
+        "body": "Duplicate of #40",
+        "state": "closed",
+        "stateReason": "not_planned",
+        "updatedAt": "2026-12-04T00:00:00Z",
+        "labels": [{"name": "bug"}]
+    }]);
+    let gh_recs = parse_github_json(&gh_val, "GH", today).unwrap();
+    assert_eq!(gh_recs[0].id, "GH-42");
+    assert_eq!(gh_recs[0].superseded_by.as_deref(), Some("GH-40"));
+
+    let gen_val = json!([{
+        "id": "OPS-9",
+        "title": "Rotate signing key quarterly",
+        "status": "open",
+        "updated": "2026-12-06",
+        "body": "Keys rotate every 90 days."
+    }]);
+    let gen_recs = parse_generic_json(&gen_val, today).unwrap();
+    assert_eq!(gen_recs[0].id, "OPS-9");
+    assert_eq!(gen_recs[0].lifecycle_status, "active");
+
+    // 2. Full 3-way integration: Jira Ticket <-> Git Commit <-> Code <-> PRD
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs/specs")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+
+    fs::write(
+        root.join("docs/specs/billing.md"),
+        "---\ndate: 2026-10-01\ncategory: specs\nstatus: active\ntags: [billing]\n---\n\n# Checkout Refund Grace Policy\n\nCheckout refund grace window is 30 days for enterprise billing accounts in `src/billing.py` via `apply_refund()`.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/billing.py"),
+        "def apply_refund(days):\n    return days <= 14\n",
+    )
+    .unwrap();
+
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .arg("init")
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.name", "Test"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["config", "user.email", "t@example.com"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["add", "-A"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "commit",
+            "-m",
+            "feat(billing): implement PROJ-101 refund grace limit",
+        ])
+        .output();
+
+    let cfg = Config::load(root).unwrap();
+    let jira_file = root.join("jira.json");
+    fs::write(&jira_file, serde_json::to_string_pretty(&jira_val).unwrap()).unwrap();
+
+    let sync_res = cmd_sync_tickets(
+        &cfg,
+        &SyncRequest {
+            provider: "jira",
+            file_path: Some(&jira_file),
+            payload_json: None,
+            jql: None,
+            repo: None,
+            prefix: "GH",
+            auto_refresh: true,
+        },
+        today,
+    )
+    .unwrap();
+    assert_eq!(sync_res.synced, 2);
+    assert_eq!(sync_res.retired_or_superseded, 1);
+    assert!(root.join(".braingraph/sources/jira/PROJ-101.md").is_file());
+
+    // Verify commit-to-ticket edge helper directly + graph.json output
+    let mut id_map = std::collections::HashMap::new();
+    id_map.insert(
+        "PROJ-101".to_string(),
+        ".braingraph/sources/jira/PROJ-101.md".to_string(),
+    );
+    let mut code_set = HashSet::new();
+    code_set.insert("src/billing.py".to_string());
+    let tk_edges = extract_git_ticket_edges(root, &id_map, &code_set, 10);
+    assert_eq!(tk_edges.len(), 1);
+    assert_eq!(tk_edges[0].relation, "implements_ticket");
+
+    // Verify graph.json stats, 3-way drift in HUBS.md, ticket-vs-doc contradiction, and clean lint/audit
+    let g_txt = fs::read_to_string(cfg.graph_json_path()).unwrap();
+    let g_val: serde_json::Value = serde_json::from_str(&g_txt).unwrap();
+    assert_eq!(g_val["stats"]["ticket_nodes"], 2);
+    assert!(g_val["stats"]["implements_ticket_edges"].as_u64().unwrap() >= 1);
+    assert!(g_val["stats"]["ticket_drift_holes"].as_u64().unwrap() >= 1);
+
+    let hubs_txt = fs::read_to_string(cfg.hubs_md_path()).unwrap();
+    assert!(hubs_txt.contains("3-Way Drift Radar"));
+    assert!(hubs_txt.contains("stale_doc_for_ticket"));
+
+    let contra_txt = fs::read_to_string(cfg.contradictions_md_path()).unwrap();
+    assert!(contra_txt.contains("ticket-vs-doc"));
+    assert!(contra_txt.contains("`14d`"));
+    assert!(contra_txt.contains("`30d`"));
+
+    let lint_res = run_lint(&cfg);
+    assert_eq!(lint_res.total_findings(), 0);
+    let audit_res = cmd_audit(&cfg, today, false, None);
+    // Only docs/specs/billing.md has 0 inbound links; synced Jira tickets are excluded from editorial orphans.
+    assert_eq!(audit_res.orphan_count, 1);
+
+    // 3. MCP bg_sync_tickets inline payload
+    let sync_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "bg_sync_tickets",
+                "arguments": {
+                    "provider": "linear",
+                    "payload_json": serde_json::to_string(&linear_val).unwrap(),
+                    "refresh": false
+                }
+            }
+        }),
+    )
+    .unwrap();
+    let sync_txt = sync_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(sync_txt.contains("\"synced\": 1"));
 }
 
 fn copy_dir_all(src: &Path, dst: &Path) {

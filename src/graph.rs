@@ -3,11 +3,12 @@
 use crate::atomic::atomic_write;
 use crate::code_graph::{scan_code_graph, CodeNode};
 use crate::config::Config;
-use crate::hypergraph::extract_git_co_change_edges;
+use crate::hypergraph::{extract_git_co_change_edges, extract_git_ticket_edges};
 use crate::ppr::{GraphFileEdge, GraphFileNode};
 use crate::scanner::{
     load_access_stats, scan_docs, split_stem_ext, DocNode, GraphEdge, ScanOutput,
 };
+use crate::tickets::sanitize_ticket_id;
 use crate::topology::analyze_topology;
 use crate::vectors::{compute_semantic_knn_edges, load_qmd_doc_vectors};
 use chrono::NaiveDate;
@@ -26,6 +27,7 @@ pub struct ConfidenceCounts {
 pub struct BuildGraphResult {
     pub nodes: usize,
     pub doc_nodes: usize,
+    pub ticket_nodes: usize,
     pub code_nodes: usize,
     pub communities: usize,
     pub edges: usize,
@@ -34,12 +36,14 @@ pub struct BuildGraphResult {
     pub semantic_knn_edges: usize,
     pub imports_edges: usize,
     pub references_code_edges: usize,
+    pub implements_ticket_edges: usize,
     pub co_change_edges: usize,
     pub confidence_counts: ConfidenceCounts,
     pub orphans: usize,
     pub disconnected_orphans: usize,
     pub bottleneck_bridges: usize,
     pub h1_holes: usize,
+    pub ticket_drift_holes: usize,
     #[serde(skip)]
     pub code_nodes_out: Vec<CodeNode>,
 }
@@ -48,6 +52,7 @@ pub struct BuildGraphResult {
 struct GraphStatsJson {
     total_nodes: usize,
     doc_nodes: usize,
+    ticket_nodes: usize,
     code_nodes: usize,
     communities: usize,
     total_edges: usize,
@@ -56,6 +61,7 @@ struct GraphStatsJson {
     semantic_knn_edges: usize,
     imports_edges: usize,
     references_code_edges: usize,
+    implements_ticket_edges: usize,
     co_change_edges: usize,
     confidence_counts: ConfidenceCounts,
     orphans: usize,
@@ -63,6 +69,7 @@ struct GraphStatsJson {
     superseded_edges: usize,
     bottleneck_bridges: usize,
     h1_holes: usize,
+    ticket_drift_holes: usize,
 }
 
 #[derive(Serialize)]
@@ -104,6 +111,7 @@ pub fn is_actionable_orphan_candidate(n: &DocNode) -> bool {
         fname.as_str(),
         "index.md" | "log.md" | "readme.md" | "00-index.md" | "hubs.md"
     ) && n.category != "archives"
+        && n.category != "tickets"
 }
 
 pub fn cmd_build_graph(
@@ -193,11 +201,30 @@ pub fn cmd_build_graph(
         .count();
 
     let mut known_all: HashSet<String> = node_set.clone();
+    let mut known_code: HashSet<String> = HashSet::new();
     for cn in &code_scan.code_nodes {
         known_all.insert(cn.rel_path.clone());
+        known_code.insert(cn.rel_path.clone());
+    }
+    let mut ticket_id_to_path: HashMap<String, String> = HashMap::new();
+    let mut ticket_nodes = 0usize;
+    for n in nodes {
+        if n.category == "tickets" {
+            ticket_nodes += 1;
+            if let Some(stem) = Path::new(&n.rel_path).file_stem().and_then(|s| s.to_str()) {
+                ticket_id_to_path.insert(sanitize_ticket_id(stem), n.rel_path.clone());
+            }
+        }
     }
     let mut existing_all_pairs = linked_pairs.clone();
     for e in semantic_edges.iter().chain(code_scan.code_edges.iter()) {
+        existing_all_pairs.insert((e.source.clone(), e.target.clone()));
+        existing_all_pairs.insert((e.target.clone(), e.source.clone()));
+    }
+    let ticket_edge_vec =
+        extract_git_ticket_edges(&cfg.root_dir, &ticket_id_to_path, &known_code, 150);
+    let implements_ticket_edges = ticket_edge_vec.len();
+    for e in &ticket_edge_vec {
         existing_all_pairs.insert((e.source.clone(), e.target.clone()));
         existing_all_pairs.insert((e.target.clone(), e.source.clone()));
     }
@@ -210,12 +237,14 @@ pub fn cmd_build_graph(
             + hebbian_edges.len()
             + semantic_edges.len()
             + code_scan.code_edges.len()
+            + implements_ticket_edges
             + co_change_edges,
     );
     all_edges.extend(explicit_edges.iter().cloned());
     all_edges.extend(hebbian_edges.iter().cloned());
     all_edges.extend(semantic_edges.iter().cloned());
     all_edges.extend(code_scan.code_edges.iter().cloned());
+    all_edges.extend(ticket_edge_vec);
     all_edges.extend(co_change_edge_vec);
 
     let mut conf_extracted = 0usize;
@@ -264,6 +293,7 @@ pub fn cmd_build_graph(
             category: n.category.clone(),
             lang: None,
             status: n.status.clone(),
+            date: n.date.format("%Y-%m-%d").to_string(),
             decay_score: n.decay_score,
             title: n.title.clone(),
             inbound: n.inbound_count,
@@ -278,6 +308,7 @@ pub fn cmd_build_graph(
             category: "code".to_string(),
             lang: Some(cn.lang.clone()),
             status: "active".to_string(),
+            date: cn.date.format("%Y-%m-%d").to_string(),
             decay_score: cn.decay_score,
             title: cn.title.clone(),
             inbound: cn.inbound_count,
@@ -354,6 +385,7 @@ pub fn cmd_build_graph(
         stats: GraphStatsJson {
             total_nodes,
             doc_nodes: doc_count,
+            ticket_nodes,
             code_nodes: code_count,
             communities: comm_count,
             total_edges: all_edges.len(),
@@ -362,6 +394,7 @@ pub fn cmd_build_graph(
             semantic_knn_edges: semantic_edges.len(),
             imports_edges,
             references_code_edges,
+            implements_ticket_edges,
             co_change_edges,
             confidence_counts: ConfidenceCounts {
                 extracted: conf_extracted,
@@ -373,6 +406,7 @@ pub fn cmd_build_graph(
             superseded_edges,
             bottleneck_bridges: topo.curvature_bridges.len(),
             h1_holes: topo.h1_holes.len(),
+            ticket_drift_holes: topo.ticket_drift_holes.len(),
         },
         nodes: json_nodes,
         edges: all_edges.clone(),
@@ -402,15 +436,17 @@ pub fn cmd_build_graph(
         String::new(),
         format!("> Auto-compiled by `braingraph` on {}.", today.format("%Y-%m-%d")),
         format!(
-            "> Nodes: **{}** (docs `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, co_change `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`) · Forman-Ricci bottlenecks `{}` · H1 holes `{}`",
+            "> Nodes: **{}** (docs `{}`, tickets `{}`, code `{}`) · Communities: **{}** · Edges: **{}** (explicit `{}`, imports `{}`, refs_code `{}`, impl_ticket `{}`, co_change `{}`, kNN `{}`, Hebbian `{}`) · Confidence (`EXTRACTED` `{}`, `INFERRED` `{}`, `AMBIGUOUS` `{}`) · Forman-Ricci bottlenecks `{}` · H1 holes `{}` · 3-way ticket drift `{}`",
             total_nodes,
             doc_count,
+            ticket_nodes,
             code_count,
             comm_count,
             all_edges.len(),
             explicit_edges.len(),
             imports_edges,
             references_code_edges,
+            implements_ticket_edges,
             co_change_edges,
             semantic_edges.len(),
             hebbian_edges.len(),
@@ -418,7 +454,8 @@ pub fn cmd_build_graph(
             conf_inferred,
             conf_ambiguous,
             topo.curvature_bridges.len(),
-            topo.h1_holes.len()
+            topo.h1_holes.len(),
+            topo.ticket_drift_holes.len()
         ),
         String::new(),
         "## Top Knowledge Hubs".to_string(),
@@ -521,6 +558,35 @@ pub fn cmd_build_graph(
         }
     }
 
+    lines.extend([
+        String::new(),
+        "## 3-Way Drift Radar (Tickets <-> Code <-> Docs)".to_string(),
+        String::new(),
+    ]);
+    if topo.ticket_drift_holes.is_empty() {
+        lines.push("_No 3-way Ticket <-> Code <-> Doc drift holes detected._".to_string());
+    } else {
+        lines.push(
+            "| Drift Kind | Ticket | Code File | Linked Doc | Dates (Ticket vs Doc) |".to_string(),
+        );
+        lines.push("|---|---|---|---|---|".to_string());
+        for td in &topo.ticket_drift_holes {
+            let doc_col = td
+                .doc
+                .as_deref()
+                .map(|d| format!("`{}`", d))
+                .unwrap_or_else(|| "_none_".to_string());
+            let dt_col = match td.doc_date.as_deref() {
+                Some(dd) => format!("`{}` > `{}`", td.ticket_date, dd),
+                None => format!("`{}`", td.ticket_date),
+            };
+            lines.push(format!(
+                "| `{}` | `{}` | `{}` | {} | {} |",
+                td.drift_kind, td.ticket, td.code, doc_col, dt_col
+            ));
+        }
+    }
+
     if !sorted_code.is_empty() {
         let mut code_hubs: Vec<&CodeNode> = sorted_code.iter().collect();
         code_hubs.sort_by(|a, b| {
@@ -558,6 +624,7 @@ pub fn cmd_build_graph(
     Ok(BuildGraphResult {
         nodes: total_nodes,
         doc_nodes: doc_count,
+        ticket_nodes,
         code_nodes: code_count,
         communities: comm_count,
         edges: all_edges.len(),
@@ -566,6 +633,7 @@ pub fn cmd_build_graph(
         semantic_knn_edges: semantic_edges.len(),
         imports_edges,
         references_code_edges,
+        implements_ticket_edges,
         co_change_edges,
         confidence_counts: ConfidenceCounts {
             extracted: conf_extracted,
@@ -576,6 +644,7 @@ pub fn cmd_build_graph(
         disconnected_orphans,
         bottleneck_bridges: topo.curvature_bridges.len(),
         h1_holes: topo.h1_holes.len(),
+        ticket_drift_holes: topo.ticket_drift_holes.len(),
         code_nodes_out: sorted_code,
     })
 }

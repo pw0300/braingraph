@@ -3,7 +3,7 @@
 use crate::atomic::atomic_write;
 use crate::code_graph::CodeNode;
 use crate::config::Config;
-use crate::scanner::{scan_docs, title_tokens, DocNode, ScanOutput};
+use crate::scanner::{scan_docs, title_tokens, ClaimsByDim, DocNode, ScanOutput};
 use crate::vectors::{cosine_dot, load_qmd_doc_vectors};
 use chrono::NaiveDate;
 use once_cell::sync::Lazy;
@@ -33,6 +33,64 @@ struct ConflictMatch {
     val_b: String,
     ctx: Vec<String>,
     score: usize,
+}
+
+fn best_claim_conflict(
+    claims_by_path: &HashMap<String, ClaimsByDim>,
+    path_a: &str,
+    path_b: &str,
+    sem_sim: Option<f64>,
+) -> Option<ConflictMatch> {
+    let ca_map = claims_by_path.get(path_a)?;
+    let cb_map = claims_by_path.get(path_b)?;
+    let mut best_conflict: Option<ConflictMatch> = None;
+    for (dim, items_a) in ca_map {
+        let Some(items_b) = cb_map.get(dim) else {
+            continue;
+        };
+        let vals_a: HashSet<&str> = items_a.iter().map(|c| c.val.as_str()).collect();
+        let vals_b: HashSet<&str> = items_b.iter().map(|c| c.val.as_str()).collect();
+        if vals_a == vals_b {
+            continue;
+        }
+        for ia in items_a {
+            for ib in items_b {
+                if ia.val == ib.val {
+                    continue;
+                }
+                let mut shared_ctx: Vec<String> = ia.ctx.intersection(&ib.ctx).cloned().collect();
+                shared_ctx.sort();
+                let min_ctx = if sem_sim.map(|s| s >= 0.80).unwrap_or(false) {
+                    1
+                } else {
+                    2
+                };
+                if shared_ctx.len() >= min_ctx {
+                    let sc = shared_ctx.len()
+                        + if sem_sim.map(|s| s >= 0.80).unwrap_or(false) {
+                            2
+                        } else {
+                            0
+                        };
+                    if best_conflict
+                        .as_ref()
+                        .map(|bc| sc > bc.score)
+                        .unwrap_or(true)
+                    {
+                        shared_ctx.truncate(4);
+                        best_conflict = Some(ConflictMatch {
+                            dim: dim.clone(),
+                            val_a: ia.val.clone(),
+                            val_b: ib.val.clone(),
+                            ctx: shared_ctx,
+                            score: sc,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    best_conflict
 }
 
 struct ContradictionRow {
@@ -218,61 +276,8 @@ pub fn cmd_contradictions(
                 }
 
                 let both_canon = a.status.contains("canonical") && b.status.contains("canonical");
-                let ca = claims_by_path.get(&a.rel_path);
-                let cb = claims_by_path.get(&b.rel_path);
-
-                let mut best_conflict: Option<ConflictMatch> = None;
-                if let (Some(ca_map), Some(cb_map)) = (ca, cb) {
-                    for (dim, items_a) in ca_map {
-                        let Some(items_b) = cb_map.get(dim) else {
-                            continue;
-                        };
-                        let vals_a: HashSet<&str> =
-                            items_a.iter().map(|c| c.val.as_str()).collect();
-                        let vals_b: HashSet<&str> =
-                            items_b.iter().map(|c| c.val.as_str()).collect();
-                        if vals_a == vals_b {
-                            continue;
-                        }
-                        for ia in items_a {
-                            for ib in items_b {
-                                if ia.val == ib.val {
-                                    continue;
-                                }
-                                let mut shared_ctx: Vec<String> =
-                                    ia.ctx.intersection(&ib.ctx).cloned().collect();
-                                shared_ctx.sort();
-                                let min_ctx = if sem_sim.map(|s| s >= 0.80).unwrap_or(false) {
-                                    1
-                                } else {
-                                    2
-                                };
-                                if shared_ctx.len() >= min_ctx {
-                                    let sc = shared_ctx.len()
-                                        + if sem_sim.map(|s| s >= 0.80).unwrap_or(false) {
-                                            2
-                                        } else {
-                                            0
-                                        };
-                                    if best_conflict
-                                        .as_ref()
-                                        .map(|bc| sc > bc.score)
-                                        .unwrap_or(true)
-                                    {
-                                        shared_ctx.truncate(4);
-                                        best_conflict = Some(ConflictMatch {
-                                            dim: dim.clone(),
-                                            val_a: ia.val.clone(),
-                                            val_b: ib.val.clone(),
-                                            ctx: shared_ctx,
-                                            score: sc,
-                                        });
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                let best_conflict =
+                    best_claim_conflict(claims_by_path, &a.rel_path, &b.rel_path, sem_sim);
 
                 if !both_canon && best_conflict.is_none() {
                     continue;
@@ -330,6 +335,90 @@ pub fn cmd_contradictions(
                     sim: sim_val,
                 });
             }
+        }
+    }
+
+    // Cross-domain Ticket <-> Doc contradiction radar
+    let mut ticket_nodes: Vec<&DocNode> = active_docs
+        .iter()
+        .copied()
+        .filter(|n| n.category == "tickets")
+        .collect();
+    ticket_nodes.sort_by(|a, b| {
+        b.date
+            .cmp(&a.date)
+            .then_with(|| a.rel_path.cmp(&b.rel_path))
+    });
+    ticket_nodes.truncate(60);
+
+    let mut non_ticket_docs: Vec<&DocNode> = active_docs
+        .iter()
+        .copied()
+        .filter(|n| n.category != "tickets")
+        .collect();
+    non_ticket_docs.sort_by(|a, b| {
+        b.access_count
+            .cmp(&a.access_count)
+            .then_with(|| b.date.cmp(&a.date))
+    });
+    non_ticket_docs.truncate(120);
+
+    for tk in &ticket_nodes {
+        let ta = title_tokens(&tk.title, &cfg.custom_stopwords);
+        let tk_refs: HashSet<&str> = tk
+            .code_refs
+            .iter()
+            .map(|r| r.rsplit('/').next().unwrap_or(r.as_str()))
+            .collect();
+        for doc in &non_ticket_docs {
+            let tb = title_tokens(&doc.title, &cfg.custom_stopwords);
+            let overlap_cnt = ta.intersection(&tb).count();
+            let union_len = ta.union(&tb).count();
+            let jaccard = if union_len > 0 {
+                overlap_cnt as f64 / union_len as f64
+            } else {
+                0.0
+            };
+            let shares_code = !tk_refs.is_empty()
+                && doc
+                    .code_refs
+                    .iter()
+                    .any(|r| tk_refs.contains(r.rsplit('/').next().unwrap_or(r.as_str())));
+            let sem_sim = match (vectors.get(&tk.rel_path), vectors.get(&doc.rel_path)) {
+                (Some(va), Some(vb)) => Some(cosine_dot(va, vb) as f64),
+                _ => None,
+            };
+            if jaccard < 0.20 && !shares_code && sem_sim.map(|s| s < 0.72).unwrap_or(true) {
+                continue;
+            }
+            let Some(bc) =
+                best_claim_conflict(claims_by_path, &tk.rel_path, &doc.rel_path, sem_sim)
+            else {
+                continue;
+            };
+            let conf = if bc.score >= 4 || sem_sim.unwrap_or(0.0) >= 0.82 || shares_code {
+                "HIGH"
+            } else {
+                "MEDIUM"
+            };
+            let rank =
+                (if conf == "HIGH" { 4.5 } else { 2.5 }) + bc.score as f64 + sem_sim.unwrap_or(0.0);
+            let sim_val = match sem_sim {
+                Some(s) => (s * 100.0).round() / 100.0,
+                None => (jaccard * 100.0).round() / 100.0,
+            };
+            candidates.push(ContradictionRow {
+                conf,
+                rank,
+                domain: "ticket-vs-doc".to_string(),
+                dim: bc.dim,
+                ctx: bc.ctx.join(", "),
+                a: tk.rel_path.clone(),
+                b: doc.rel_path.clone(),
+                claim_a: bc.val_a,
+                claim_b: bc.val_b,
+                sim: sim_val,
+            });
         }
     }
 

@@ -2,6 +2,15 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **Generic 3-Way `Tickets <-> Docs <-> Code` Sync (`src/tickets.rs`, `braingraph sync`, MCP `bg_sync_tickets`)**: zero-dependency sync adapters for Jira REST/ADF JSON, Linear GraphQL JSON, GitHub CLI/REST JSON, and Generic JSON writing atomic Markdown snapshots under `.braingraph/sources/<provider>/` and indexing directly into SQLite FTS5.
+- **Git Commit-to-Ticket Linker (`src/hypergraph.rs`)**: scans commit messages for `[A-Z]+-\d+` and `#\d+` issue references and emits `EXTRACTED` `implements_ticket` edges connecting modified code files directly to canonical ticket snapshots.
+- **Ticket-vs-Doc Cross-Domain Contradictions (`src/contradictions.rs`)**: runs unit-aware numeric/scope claim comparisons across active tickets vs. active PRDs/specs (`ticket-vs-doc` domain).
+- **3-Way Drift Radar (`src/topology.rs`, `HUBS.md`)**: detects `stale_doc_for_ticket` (ticket updated after code-linked PRD without doc-to-ticket linkage) and `undocumented_ticket` (ticket touching code with zero active docs).
+- **Expanded stdio MCP Server**: now exposes **12** built-in tools (added `bg_sync_tickets`).
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

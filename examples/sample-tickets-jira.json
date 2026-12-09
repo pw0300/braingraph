@@ -1,0 +1,46 @@
+{
+  "issues": [
+    {
+      "key": "PROJ-101",
+      "fields": {
+        "summary": "Reduce checkout refund grace window to 14 days",
+        "status": { "name": "Done" },
+        "updated": "2026-12-08T10:15:00Z",
+        "labels": ["billing", "policy"],
+        "description": {
+          "type": "doc",
+          "version": 1,
+          "content": [
+            {
+              "type": "paragraph",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "Updated refund policy in `src/billing.py`: checkout refund grace window is 14 days for enterprise workspaces."
+                }
+              ]
+            }
+          ]
+        },
+        "issuelinks": []
+      }
+    },
+    {
+      "key": "PROJ-102",
+      "fields": {
+        "summary": "Old checkout refund grace proposal",
+        "status": { "name": "Closed" },
+        "resolution": { "name": "Duplicate" },
+        "updated": "2026-12-01T09:00:00Z",
+        "labels": ["billing"],
+        "description": "Replaced by PROJ-101.",
+        "issuelinks": [
+          {
+            "type": { "name": "Duplicate", "outward": "duplicates", "inward": "is duplicated by" },
+            "outwardIssue": { "key": "PROJ-101" }
+          }
+        ]
+      }
+    }
+  ]
+}

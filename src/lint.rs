@@ -191,6 +191,7 @@ pub fn run_lint(cfg: &Config) -> LintResult {
     let stems = build_valid_targets(cfg, &files);
     let repo_rels: Vec<String> = files.iter().map(|p| rel_posix(&cfg.root_dir, p)).collect();
     let doc_lookup = build_stem_lookup(&repo_rels);
+    let sources_prefix = format!("{}/sources/", cfg.output_rel);
 
     let per_file: Vec<PerFileLint> = files
         .par_iter()
@@ -212,20 +213,23 @@ pub fn run_lint(cfg: &Config) -> LintResult {
                     }
                 }
             }
-            let clean = strip_code_spans(&text);
-            for target in extract_markdown_links(&rel, &clean) {
-                let (no_ext, _) = split_stem_ext(&target);
-                let key = no_ext.to_lowercase();
-                let base = key.rsplit('/').next().unwrap_or(&key).to_string();
-                let base_dash = base.replace('_', "-");
-                let base_under = base.replace('-', "_");
-                if !stems.contains(&target.to_lowercase())
-                    && !stems.contains(&key)
-                    && !stems.contains(&base)
-                    && !stems.contains(&base_dash)
-                    && !stems.contains(&base_under)
-                {
-                    local_broken.push((rel.clone(), target));
+            let is_synced_source = rel.starts_with(&sources_prefix);
+            if !is_synced_source {
+                let clean = strip_code_spans(&text);
+                for target in extract_markdown_links(&rel, &clean) {
+                    let (no_ext, _) = split_stem_ext(&target);
+                    let key = no_ext.to_lowercase();
+                    let base = key.rsplit('/').next().unwrap_or(&key).to_string();
+                    let base_dash = base.replace('_', "-");
+                    let base_under = base.replace('-', "_");
+                    if !stems.contains(&target.to_lowercase())
+                        && !stems.contains(&key)
+                        && !stems.contains(&base)
+                        && !stems.contains(&base_dash)
+                        && !stems.contains(&base_under)
+                    {
+                        local_broken.push((rel.clone(), target));
+                    }
                 }
             }
             (local_broken, local_sup)

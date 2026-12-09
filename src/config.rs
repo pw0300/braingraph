@@ -232,6 +232,9 @@ impl Config {
     pub fn graph_html_path(&self) -> PathBuf {
         self.output_dir.join("graph.html")
     }
+    pub fn sources_dir(&self) -> PathBuf {
+        self.output_dir.join("sources")
+    }
 }
 
 #[derive(Debug, Serialize)]
