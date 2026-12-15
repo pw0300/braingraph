@@ -158,6 +158,8 @@ pub struct CoRetrievedPair {
 pub struct FileHit {
     #[serde(default)]
     pub count: usize,
+    #[serde(default)]
+    pub days: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
@@ -1240,7 +1242,14 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
         node.access_count = access_stats
             .files
             .get(&node.rel_path)
-            .map(|h| h.count)
+            .map(|h| {
+                // Peak-End Burst Damping: unique spaced reinforcement days cap burst hits
+                if !h.days.is_empty() {
+                    h.days.len()
+                } else {
+                    h.count
+                }
+            })
             .unwrap_or(0);
         node.decay_score = compute_decay_score_with_loops(
             &node.category,

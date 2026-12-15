@@ -3,7 +3,10 @@
 
 use crate::atomic::atomic_write;
 use crate::config::Config;
-use crate::ppr::{apply_lateral_inhibition, personalized_pagerank, GraphFileEdge, GraphFileNode};
+use crate::ppr::{
+    apply_lateral_inhibition, lens_multiplier, personalized_pagerank, GraphFileEdge, GraphFileNode,
+};
+use crate::search::{collect_counter_evidence, CounterEvidence};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -959,15 +962,28 @@ pub struct ContextCapsule {
 #[derive(Debug, Serialize)]
 pub struct ContextBundle {
     pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<String>,
     pub seed_nodes: Vec<String>,
     pub docs: Vec<ContextNodeHit>,
     pub code: Vec<ContextNodeHit>,
     pub capsules: Vec<ContextCapsule>,
     pub decision_traces: Vec<String>,
     pub active_gaps: Vec<crate::diagnose::DiagnosticGap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counter_evidence: Vec<CounterEvidence>,
 }
 
 pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBundle, String> {
+    cmd_context_with_lens(cfg, query, top_k, "all")
+}
+
+pub fn cmd_context_with_lens(
+    cfg: &Config,
+    query: &str,
+    top_k: usize,
+    lens: &str,
+) -> Result<ContextBundle, String> {
     let gf = load_full_graph(&cfg.graph_json_path())?;
     let terms: Vec<String> = query
         .to_lowercase()
@@ -1021,8 +1037,17 @@ pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBun
         personalized_pagerank(&node_map, &gf.edges, &seed_map, 0.55, 20)
     };
 
-    let mut ranked_all: Vec<(String, f64)> =
-        scores.into_iter().filter(|(_, sc)| *sc > 0.0).collect();
+    let mut ranked_all: Vec<(String, f64)> = scores
+        .into_iter()
+        .filter(|(_, sc)| *sc > 0.0)
+        .map(|(p, sc)| {
+            let m = node_map
+                .get(&p)
+                .map(|n| lens_multiplier(lens, &n.kind, &p, &n.title))
+                .unwrap_or(1.0);
+            (p, (sc * m * 10000.0).round() / 10000.0)
+        })
+        .collect();
     ranked_all.sort_by(|a, b| {
         b.1.partial_cmp(&a.1)
             .unwrap_or(Ordering::Equal)
@@ -1139,15 +1164,32 @@ pub fn cmd_context(cfg: &Config, query: &str, top_k: usize) -> Result<ContextBun
         .map(|x| x.path.clone())
         .collect();
     let active_gaps = crate::diagnose::load_active_gaps_for_paths(cfg, &returned_paths, 8);
+    let counter_evidence = collect_counter_evidence(
+        cfg,
+        query,
+        &returned_paths,
+        &active_gaps,
+        &decision_traces,
+        &node_map,
+        &gf.edges,
+    );
+    let norm_lens = lens.trim().to_lowercase();
+    let lens_field = if norm_lens.is_empty() || norm_lens == "all" {
+        None
+    } else {
+        Some(norm_lens)
+    };
 
     Ok(ContextBundle {
         query: query.to_string(),
+        lens: lens_field,
         seed_nodes,
         docs,
         code,
         capsules,
         decision_traces,
         active_gaps,
+        counter_evidence,
     })
 }
 

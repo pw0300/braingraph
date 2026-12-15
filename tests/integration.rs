@@ -1,4 +1,5 @@
 use braingraph::audit::cmd_audit;
+use braingraph::bets::{cmd_bet_add, cmd_bet_resolve, cmd_bet_scorecard};
 use braingraph::config::{cmd_init, cmd_init_with_profile, Config};
 use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
@@ -7,9 +8,10 @@ use braingraph::lint::run_lint;
 use braingraph::mcp::handle_jsonrpc_value;
 use braingraph::memory_ops::{cmd_forget, cmd_remember};
 use braingraph::ppr::{apply_lateral_inhibition, GraphFileEdge, GraphFileNode};
+use braingraph::privacy::cmd_check_privacy;
 use braingraph::run_refresh;
 use braingraph::scanner::{compute_decay_score, compute_decay_score_with_loops, count_open_loops};
-use braingraph::search::{cmd_recall, fts_bm25_search};
+use braingraph::search::{cmd_recall, cmd_recall_with_lens, fts_bm25_search};
 use braingraph::setup::cmd_setup;
 use braingraph::tickets::{
     cmd_sync_tickets, parse_generic_json, parse_github_json, parse_jira_json, parse_linear_json,
@@ -184,7 +186,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     )
     .unwrap();
     let tools = list_rpc["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 14);
+    assert_eq!(tools.len(), 16);
 
     let health_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bg_health", "arguments": {}}})).unwrap();
     let txt = health_rpc["result"]["content"][0]["text"].as_str().unwrap();
@@ -1014,4 +1016,213 @@ fn test_v06_profession_profiles_init_and_parroting() {
     let aud = cmd_audit(&cfg, today, false, None);
     assert_eq!(aud.profile, "legal");
     assert_eq!(aud.availability_parroting.len(), 1);
+}
+
+#[test]
+fn test_v07_bets_spaced_days_lenses_and_privacy() {
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs/specs")).unwrap();
+    fs::create_dir_all(root.join("docs/strategy")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("raw")).unwrap();
+
+    // 1. Immutable Hindsight Calibration Ledger + Brier score + overdue gap
+    let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    fs::write(
+        root.join("docs/specs/checkout-flow.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\ntags: [checkout]\n---\n# Checkout Flow Spec\n\nCheckout retry queue uses `retry_payment()` in `src/checkout.rs`.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/strategy/checkout-roadmap.md"),
+        "---\ndate: 2026-12-02\ncategory: strategy\nstatus: active\ntags: [checkout, strategy]\n---\n# Checkout 2027 Strategy Roadmap\n\nTarget strategy for `retry_payment()` conversion lift.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("src/checkout.rs"),
+        "pub fn retry_payment(attempt: u8) -> bool { attempt < 3 }\n",
+    )
+    .unwrap();
+
+    let cfg = Config::load(root).unwrap();
+    let b1 = cmd_bet_add(
+        &cfg,
+        "checkout",
+        "One-click checkout lifts mobile conversion by 12%",
+        80.0,
+        "Kill if conversion < +3% after 14d",
+        "2026-12-01",
+        today,
+    )
+    .unwrap();
+    assert_eq!(b1.id, "BET-001");
+    let b2 = cmd_bet_add(
+        &cfg,
+        "checkout",
+        "Apple Pay express reduces support tickets 20%",
+        90.0,
+        "Kill if tickets flat after 21d",
+        "2027-01-15",
+        today,
+    )
+    .unwrap();
+    assert_eq!(b2.id, "BET-002");
+
+    let ref_res = run_refresh(&cfg, true, true, today).unwrap();
+    assert!(ref_res.open_gaps >= 1);
+    let diag = cmd_diagnose(&cfg, None, false, false).unwrap();
+    assert!(diag.gaps.iter().any(|g| g.kind == "bet_review_due"));
+
+    let r1 = cmd_bet_resolve(&cfg, "BET-001", "hit", "Lifted +14%", today).unwrap();
+    assert_eq!(
+        r1.prediction,
+        "One-click checkout lifts mobile conversion by 12%"
+    );
+    assert_eq!(r1.confidence, 80.0);
+    assert!(cmd_bet_resolve(&cfg, "BET-001", "miss", "Illegal edit", today).is_err());
+    let _r2 = cmd_bet_resolve(&cfg, "BET-002", "miss", "Tickets unchanged", today).unwrap();
+
+    let sc = cmd_bet_scorecard(&cfg, today);
+    assert_eq!(sc.total_bets, 2);
+    assert_eq!(sc.resolved_bets, 2);
+    assert_eq!(sc.hits, 1);
+    assert_eq!(sc.misses, 1);
+    // Brier = ((0.8 - 1.0)^2 + (0.9 - 0.0)^2) / 2 = (0.04 + 0.81) / 2 = 0.425
+    assert_eq!(sc.brier_score, Some(0.425));
+
+    // 2. Peak-End Burst Damping via access_stats.json `days`
+    fs::create_dir_all(cfg.output_dir.clone()).unwrap();
+    fs::write(
+        root.join("docs/specs/burst-doc.md"),
+        "---\ndate: 2026-10-01\ncategory: specs\nstatus: active\n---\n# Burst Doc\n\nSame age.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/specs/spaced-doc.md"),
+        "---\ndate: 2026-10-01\ncategory: specs\nstatus: active\n---\n# Spaced Doc\n\nSame age.\n",
+    )
+    .unwrap();
+    fs::write(
+        cfg.access_stats_path(),
+        serde_json::to_string_pretty(&json!({
+            "files": {
+                "docs/specs/burst-doc.md": { "count": 10, "days": ["2026-12-01"] },
+                "docs/specs/spaced-doc.md": { "count": 4, "days": ["2026-11-01", "2026-11-10", "2026-11-20", "2026-12-01"] }
+            },
+            "co_retrieved": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let scanned = braingraph::scanner::scan_docs(&cfg, today, false);
+    let burst_node = scanned
+        .0
+        .iter()
+        .find(|n| n.rel_path == "docs/specs/burst-doc.md")
+        .unwrap();
+    let spaced_node = scanned
+        .0
+        .iter()
+        .find(|n| n.rel_path == "docs/specs/spaced-doc.md")
+        .unwrap();
+    assert_eq!(burst_node.access_count, 1);
+    assert_eq!(spaced_node.access_count, 4);
+    assert!(spaced_node.decay_score > burst_node.decay_score);
+
+    // Refresh again after adding new docs + stats
+    run_refresh(&cfg, true, true, today).unwrap();
+
+    // 3. Encoding Specificity Context Lenses: `strategy` vs `code`
+    let rec_strat = cmd_recall_with_lens(
+        &cfg,
+        "retry_payment checkout strategy",
+        5,
+        false,
+        false,
+        false,
+        "strategy",
+    )
+    .unwrap();
+    let rec_code = cmd_recall_with_lens(
+        &cfg,
+        "retry_payment checkout strategy",
+        5,
+        false,
+        false,
+        false,
+        "code",
+    )
+    .unwrap();
+    let pos_code_in_strat = rec_strat
+        .hits
+        .iter()
+        .position(|h| h.path == "src/checkout.rs")
+        .unwrap_or(99);
+    let pos_code_in_code = rec_code
+        .hits
+        .iter()
+        .position(|h| h.path == "src/checkout.rs")
+        .unwrap_or(99);
+    let pos_strat_in_strat = rec_strat
+        .hits
+        .iter()
+        .position(|h| h.path == "docs/strategy/checkout-roadmap.md")
+        .unwrap_or(99);
+    assert!(pos_strat_in_strat < pos_code_in_strat);
+    assert!(pos_code_in_code < pos_code_in_strat);
+
+    // 4. Native Privacy + `--quotes` dropped-negation guard
+    fs::write(
+        cfg.output_dir.join("keep-out.txt"),
+        "SecretProjectCodename\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("raw/interview-01.md"),
+        "The billing system works reliably today, does not finish without errors under high retry load.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/specs/leaky-note.md"),
+        "---\ndate: 2026-12-10\ncategory: specs\nstatus: active\n---\n# Customer Summary\n\nInternal mention of SecretProjectCodename in prose.\n\n\"The billing system works ... without errors under high retry load.\" (interview-01 [L1])\n",
+    )
+    .unwrap();
+    let priv_res = cmd_check_privacy(&cfg, None, true, None);
+    assert!(!priv_res.passed);
+    assert!(priv_res
+        .findings
+        .iter()
+        .any(|f| f.kind == "privacy_leak" && f.detail.contains("SecretProjectCodename")));
+    assert!(priv_res
+        .findings
+        .iter()
+        .any(|f| f.kind == "dropped_negation"));
+
+    // 5. MCP bg_bet + bg_check_privacy
+    let bet_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": { "name": "bg_bet", "arguments": { "action": "scorecard" } }
+        }),
+    )
+    .unwrap();
+    let bet_txt = bet_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(bet_txt.contains("\"brier_score\": 0.425"));
+
+    let priv_rpc = handle_jsonrpc_value(
+        &cfg,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "tools/call",
+            "params": { "name": "bg_check_privacy", "arguments": { "quotes": true } }
+        }),
+    )
+    .unwrap();
+    let priv_txt = priv_rpc["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(priv_txt.contains("\"passed\": false"));
 }

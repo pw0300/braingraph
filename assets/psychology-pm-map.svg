@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 560" width="1120" height="560" role="img" aria-label="Behavioral Psychology to Code Safeguards">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 790" width="1120" height="790" role="img" aria-label="Behavioral Psychology to Code Safeguards v0.7.0">
   <defs>
     <style>
       .bg { fill: #0D1117; stroke: #30363D; stroke-width: 1.5; }
       .card { fill: #161B22; stroke: #30363D; stroke-width: 1.2; }
       .h1 { font: 700 20px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
       .sub { font: 400 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
-      .pill { font: 700 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #0B1018; }
+      .pill { font: 700 10.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #0B1018; }
       .title { font: 700 15px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
       .lbl { font: 700 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #64748B; letter-spacing: 0.7px; }
       .body { font: 400 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #CBD5E1; }
@@ -13,13 +13,14 @@
     </style>
   </defs>
 
-  <rect x="2" y="2" width="1116" height="556" rx="16" class="bg"/>
-  <text x="36" y="42" class="h1">Cognitive Memory vs. Storage RAG — Six Behavioral Safeguards</text>
+  <rect x="2" y="2" width="1116" height="786" rx="16" class="bg"/>
+  <text x="36" y="42" class="h1">Cognitive Memory vs. Storage RAG — Behavioral Safeguards (v0.7.0)</text>
   <text x="36" y="64" class="sub">Human teams do not fail from missing chat logs. They fail from predictable biases — encoded directly into Rust checks.</text>
 
+  <!-- Row 1 -->
   <!-- Card 1: Confirmation Bias -->
   <rect x="36" y="88" width="336" height="212" rx="12" class="card"/>
-  <rect x="54" y="106" width="142" height="22" rx="6" fill="#F59E0B"/>
+  <rect x="54" y="106" width="144" height="22" rx="6" fill="#F59E0B"/>
   <text x="64" y="121" class="pill">CONFIRMATION BIAS</text>
   <text x="54" y="152" class="title">Steelman Counter-Evidence</text>
   <text x="54" y="175" class="lbl">HUMAN / PM FAILURE</text>
@@ -53,6 +54,7 @@
   <text x="766" y="255" class="code">AuditResult.availability_parroting</text>
   <text x="766" y="274" class="body">Flags bugs/incidents cited in &gt;=3 plans.</text>
 
+  <!-- Row 2 -->
   <!-- Card 4: Zeigarnik Effect -->
   <rect x="36" y="320" width="336" height="212" rx="12" class="card"/>
   <rect x="54" y="338" width="136" height="22" rx="6" fill="#10B981"/>
@@ -81,11 +83,48 @@
   <rect x="748" y="320" width="336" height="212" rx="12" class="card"/>
   <rect x="766" y="338" width="160" height="22" rx="6" fill="#E2E8F0"/>
   <text x="776" y="353" class="pill">MEMORY CONSOLIDATION</text>
-  <text x="766" y="384" class="title">FSRS + Lateral Inhibition + STC</text>
+  <text x="766" y="384" class="title">Supersession + Lateral Inhibition</text>
   <text x="766" y="407" class="lbl">HUMAN / PM FAILURE</text>
   <text x="766" y="425" class="body">Verbose `v1` drafts drown out canonical</text>
   <text x="766" y="442" class="body">truth; sibling notes crowd the top-k.</text>
   <text x="766" y="468" class="lbl">BRAINGRAPH PRIMITIVE</text>
   <text x="766" y="487" class="code">0.85x PPR redirect + --diverse</text>
   <text x="766" y="506" class="body">Eliminates stale spec poisoning (4/4 traps).</text>
+
+  <!-- Row 3 (v0.7.0 Additions) -->
+  <!-- Card 7: Hindsight Bias -->
+  <rect x="36" y="552" width="336" height="212" rx="12" class="card"/>
+  <rect x="54" y="570" width="144" height="22" rx="6" fill="#F97316"/>
+  <text x="64" y="585" class="pill">HINDSIGHT BIAS</text>
+  <text x="54" y="616" class="title">Immutable Brier Bet Ledger</text>
+  <text x="54" y="639" class="lbl">HUMAN / PM FAILURE</text>
+  <text x="54" y="657" class="body">"We always knew it would win" rewrites</text>
+  <text x="54" y="674" class="body">history and hides overconfident bets.</text>
+  <text x="54" y="700" class="lbl">BRAINGRAPH PRIMITIVE</text>
+  <text x="54" y="719" class="code">bet add | resolve | scorecard (Brier)</text>
+  <text x="54" y="738" class="body">Immutable predictions + overdue gaps.</text>
+
+  <!-- Card 8: Peak-End Rule -->
+  <rect x="392" y="552" width="336" height="212" rx="12" class="card"/>
+  <rect x="410" y="570" width="166" height="22" rx="6" fill="#14B8A6"/>
+  <text x="420" y="585" class="pill">PEAK-END BURST BIAS</text>
+  <text x="410" y="616" class="title">Spaced-Day FSRS Damping</text>
+  <text x="410" y="639" class="lbl">HUMAN / PM FAILURE</text>
+  <text x="410" y="657" class="body">One dramatic launch day spikes 20 views</text>
+  <text x="410" y="674" class="body">so a flash-in-the-pan doc outranks truth.</text>
+  <text x="410" y="700" class="lbl">BRAINGRAPH PRIMITIVE</text>
+  <text x="410" y="719" class="code">access_stats.files[p].days.len()</text>
+  <text x="410" y="738" class="body">10 hits in 1 day = 1 spaced reinforcement.</text>
+
+  <!-- Card 9: Encoding Specificity -->
+  <rect x="748" y="552" width="336" height="212" rx="12" class="card"/>
+  <rect x="766" y="570" width="176" height="22" rx="6" fill="#60A5FA"/>
+  <text x="776" y="585" class="pill">ENCODING SPECIFICITY</text>
+  <text x="766" y="616" class="title">Workflow Context Lenses</text>
+  <text x="766" y="639" class="lbl">HUMAN / PM FAILURE</text>
+  <text x="766" y="657" class="body">One global top-k mixes roadmap decks</text>
+  <text x="766" y="674" class="body">into debugging or unit tests into strategy.</text>
+  <text x="766" y="700" class="lbl">BRAINGRAPH PRIMITIVE</text>
+  <text x="766" y="719" class="code">--lens strategy | prd | code | qa</text>
+  <text x="766" y="738" class="body">Re-weights retrieval by task mode.</text>
 </svg>

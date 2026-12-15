@@ -1,5 +1,6 @@
 pub mod atomic;
 pub mod audit;
+pub mod bets;
 pub mod capsules;
 pub mod code_graph;
 pub mod config;
@@ -12,6 +13,7 @@ pub mod lint;
 pub mod mcp;
 pub mod memory_ops;
 pub mod ppr;
+pub mod privacy;
 pub mod scanner;
 pub mod search;
 pub mod setup;
@@ -238,6 +240,7 @@ pub fn run_refresh(
         &cfg.traces_rel,
         today,
     ));
+    diag_gaps.extend(bets::evaluate_overdue_bets(cfg, today));
     let diag_rep = diagnose::write_diagnostics(cfg, today, diag_gaps)?;
 
     let cap_json = if !skip_capsules {

@@ -1,15 +1,17 @@
 use braingraph::audit::cmd_audit;
+use braingraph::bets::{cmd_bet_add, cmd_bet_resolve, cmd_bet_scorecard};
 use braingraph::config::{cmd_init_with_profile, Config};
 use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
 use braingraph::lint::run_lint;
 use braingraph::mcp::serve_stdio;
 use braingraph::memory_ops::{cmd_forget, cmd_remember};
+use braingraph::privacy::cmd_check_privacy;
 use braingraph::run_refresh;
-use braingraph::search::{cmd_recall, fts_bm25_search};
+use braingraph::search::{cmd_recall_with_lens, fts_bm25_search};
 use braingraph::setup::cmd_setup;
 use braingraph::tickets::{cmd_sync_tickets, SyncRequest};
-use braingraph::topology::{cmd_context, cmd_explain, cmd_path, cmd_render_html};
+use braingraph::topology::{cmd_context_with_lens, cmd_explain, cmd_path, cmd_render_html};
 use braingraph::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::Local;
 use clap::{Parser, Subcommand};
@@ -69,6 +71,8 @@ enum Command {
         query: String,
         #[arg(long, default_value_t = 8)]
         top_k: usize,
+        #[arg(long, default_value = "all")]
+        lens: String,
         #[arg(long)]
         no_capsules: bool,
         #[arg(long)]
@@ -81,6 +85,8 @@ enum Command {
         query: String,
         #[arg(long, default_value_t = 8)]
         top_k: usize,
+        #[arg(long, default_value = "all")]
+        lens: String,
         #[arg(long)]
         json: bool,
     },
@@ -219,6 +225,57 @@ enum Command {
         base: String,
         #[arg(long)]
         fail_on_high: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Immutable Hindsight Calibration Ledger (`prediction-ledger.md`) + Brier scorecard
+    Bet {
+        #[command(subcommand)]
+        sub: BetCmd,
+    },
+    /// Privacy blocklist (`keep-out.txt`) and `--quotes` verbatim / dropped-negation guard
+    CheckPrivacy {
+        #[arg(long)]
+        quotes: bool,
+        #[arg(long)]
+        keep_out: Option<PathBuf>,
+        #[arg(long)]
+        sources_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BetCmd {
+    /// Log an immutable ex-ante prediction (`BET-NNN`) into prediction-ledger.md
+    Add {
+        #[arg(long)]
+        domain: String,
+        #[arg(long)]
+        prediction: String,
+        #[arg(long)]
+        confidence: f64,
+        #[arg(long, default_value = "")]
+        kill_criterion: String,
+        #[arg(long)]
+        review_date: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Append outcome (`hit | miss | partial`) to an open bet without altering the prediction
+    Resolve {
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        outcome: String,
+        #[arg(long, default_value = "")]
+        notes: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print calibration scorecard and Brier score across resolved bets
+    Scorecard {
         #[arg(long)]
         json: bool,
     },
@@ -414,16 +471,22 @@ fn main() {
         Command::Recall {
             query,
             top_k,
+            lens,
             no_capsules,
             diverse,
             json,
         } => {
-            let res = cmd_recall(&cfg, &query, top_k, !no_capsules, true, diverse)
+            let res = cmd_recall_with_lens(&cfg, &query, top_k, !no_capsules, true, diverse, &lens)
                 .unwrap_or_else(|e| die(e));
             if json {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
-                println!("=== Recall: '{}' (seeds={}) ===", res.query, res.seed_count);
+                println!(
+                    "=== Recall: '{}' (lens={}, seeds={}) ===",
+                    res.query,
+                    res.lens.as_deref().unwrap_or("all"),
+                    res.seed_count
+                );
                 for h in &res.hits {
                     println!(
                         "[{:.3}] ({} / {}) {} — {}",
@@ -447,14 +510,20 @@ fn main() {
                 }
             }
         }
-        Command::Context { query, top_k, json } => {
-            let rep = cmd_context(&cfg, &query, top_k).unwrap_or_else(|e| die(e));
+        Command::Context {
+            query,
+            top_k,
+            lens,
+            json,
+        } => {
+            let rep = cmd_context_with_lens(&cfg, &query, top_k, &lens).unwrap_or_else(|e| die(e));
             if json {
                 println!("{}", serde_json::to_string_pretty(&rep).unwrap());
             } else {
                 println!(
-                    "=== Context: '{}' (seeds={}) ===",
+                    "=== Context: '{}' (lens={}, seeds={}) ===",
                     rep.query,
+                    rep.lens.as_deref().unwrap_or("all"),
                     rep.seed_nodes.len()
                 );
                 println!("Docs ({}):", rep.docs.len());
@@ -471,10 +540,20 @@ fn main() {
                     );
                 }
                 println!(
-                    "Capsules: {} | Decision traces: {}",
+                    "Capsules: {} | Decision traces: {} | Counter-evidence: {}",
                     rep.capsules.len(),
-                    rep.decision_traces.len()
+                    rep.decision_traces.len(),
+                    rep.counter_evidence.len()
                 );
+                if !rep.counter_evidence.is_empty() {
+                    println!("Counter-Evidence (Anti-Confirmation-Bias):");
+                    for ce in &rep.counter_evidence {
+                        println!(
+                            "  - [{}] {} ({}) — {}",
+                            ce.kind, ce.title, ce.path, ce.reason
+                        );
+                    }
+                }
             }
         }
         Command::Explain { target, json } => {
@@ -835,6 +914,107 @@ fn main() {
             }
             if fail_on_high && !rep.passed {
                 process::exit(2);
+            }
+        }
+        Command::Bet { sub } => match sub {
+            BetCmd::Add {
+                domain,
+                prediction,
+                confidence,
+                kill_criterion,
+                review_date,
+                json,
+            } => {
+                let b = cmd_bet_add(
+                    &cfg,
+                    &domain,
+                    &prediction,
+                    confidence,
+                    &kill_criterion,
+                    &review_date,
+                    today,
+                )
+                .unwrap_or_else(|e| die(e));
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&b).unwrap());
+                } else {
+                    println!(
+                        "logged {} ({}, {:.0}%, review={}) -> {}",
+                        b.id, b.domain, b.confidence, b.review_date, b.prediction
+                    );
+                }
+            }
+            BetCmd::Resolve {
+                id,
+                outcome,
+                notes,
+                json,
+            } => {
+                let b =
+                    cmd_bet_resolve(&cfg, &id, &outcome, &notes, today).unwrap_or_else(|e| die(e));
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&b).unwrap());
+                } else {
+                    println!(
+                        "resolved {} -> {} ({}) | original prediction ({:.0}%): {}",
+                        b.id, b.outcome, b.actual_date, b.confidence, b.prediction
+                    );
+                }
+            }
+            BetCmd::Scorecard { json } => {
+                let sc = cmd_bet_scorecard(&cfg, today);
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&sc).unwrap());
+                } else {
+                    println!("=== Calibration Scorecard ({}) ===", sc.ledger_path);
+                    println!(
+                        "Total: {} | Open: {} | Resolved: {} (hits={}, partial={}, miss={}) | Hit Rate: {:.1}% | Brier Score: {}",
+                        sc.total_bets,
+                        sc.open_bets,
+                        sc.resolved_bets,
+                        sc.hits,
+                        sc.partials,
+                        sc.misses,
+                        sc.hit_rate * 100.0,
+                        sc.brier_score
+                            .map(|b| format!("{:.4}", b))
+                            .unwrap_or_else(|| "n/a".to_string())
+                    );
+                    for bk in &sc.calibration_buckets {
+                        println!(
+                            "  Bucket {:8} | n={} | avg_conf={:.1}% | actual_hit={:.1}%",
+                            bk.label, bk.count, bk.avg_confidence, bk.actual_hit_rate
+                        );
+                    }
+                    for od in &sc.overdue_bets {
+                        println!(
+                            "  [OVERDUE] {} (due {}, {:.0}%) — {}",
+                            od.id, od.review_date, od.confidence, od.prediction
+                        );
+                    }
+                }
+            }
+        },
+        Command::CheckPrivacy {
+            quotes,
+            keep_out,
+            sources_dir,
+            json,
+        } => {
+            let res = cmd_check_privacy(&cfg, keep_out.as_deref(), quotes, sources_dir.as_deref());
+            if json {
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+            } else {
+                println!(
+                    "=== check-privacy (files={}, blocked_terms={}, quotes={}, passed={}) ===",
+                    res.files_scanned, res.blocked_terms_loaded, res.quotes_checked, res.passed
+                );
+                for f in &res.findings {
+                    println!("- [{}:{}] [{}] {}", f.file, f.line, f.kind, f.detail);
+                }
+            }
+            if !res.passed {
+                process::exit(1);
             }
         }
     }

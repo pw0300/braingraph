@@ -2,8 +2,11 @@
 
 use crate::atomic::atomic_write;
 use crate::config::Config;
-use crate::ppr::{apply_lateral_inhibition, personalized_pagerank, GraphFileNode};
+use crate::ppr::{
+    apply_lateral_inhibition, lens_multiplier, personalized_pagerank, GraphFileEdge, GraphFileNode,
+};
 use crate::topology::load_full_graph;
+use chrono::Local;
 use once_cell::sync::Lazy;
 use regex::Regex;
 use rusqlite::{params, Connection, OpenFlags};
@@ -51,6 +54,8 @@ pub struct CounterEvidence {
 #[derive(Debug, Serialize)]
 pub struct RecallResult {
     pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<String>,
     pub seed_count: usize,
     pub hits: Vec<RecallHit>,
     pub decision_traces: Vec<String>,
@@ -179,6 +184,11 @@ fn find_capsule_snippet(capsules_dir: &Path, rel_path: &str) -> Option<String> {
 }
 
 fn record_co_retrieval(stats_path: &Path, top_paths: &[String]) {
+    let today_iso = Local::now().date_naive().format("%Y-%m-%d").to_string();
+    record_co_retrieval_on_date(stats_path, top_paths, &today_iso);
+}
+
+pub fn record_co_retrieval_on_date(stats_path: &Path, top_paths: &[String], date_iso: &str) {
     if top_paths.len() < 2 {
         return;
     }
@@ -191,10 +201,16 @@ fn record_co_retrieval(stats_path: &Path, top_paths: &[String]) {
         for p in top_paths.iter().take(5) {
             let entry = files_obj
                 .entry(p.clone())
-                .or_insert_with(|| json!({ "count": 0 }));
+                .or_insert_with(|| json!({ "count": 0, "days": [] }));
             let prev = entry.get("count").and_then(|c| c.as_u64()).unwrap_or(0);
             if let Some(obj) = entry.as_object_mut() {
                 obj.insert("count".to_string(), json!(prev + 1));
+                let days_val = obj.entry("days").or_insert_with(|| json!([]));
+                if let Some(arr) = days_val.as_array_mut() {
+                    if !arr.iter().any(|d| d.as_str() == Some(date_iso)) {
+                        arr.push(json!(date_iso));
+                    }
+                }
             }
         }
     }
@@ -227,6 +243,113 @@ fn record_co_retrieval(stats_path: &Path, top_paths: &[String]) {
     }
 }
 
+/// Anti-Confirmation-Bias Steelman Slot: reserve up to 3 disconfirming items
+/// (contradictions, fired triggers, killed/superseded prior bets, or trade-offs).
+pub fn collect_counter_evidence(
+    cfg: &Config,
+    query: &str,
+    returned_paths: &[String],
+    active_gaps: &[crate::diagnose::DiagnosticGap],
+    decision_traces: &[String],
+    node_map: &HashMap<String, GraphFileNode>,
+    edges: &[GraphFileEdge],
+) -> Vec<CounterEvidence> {
+    let mut counter_evidence: Vec<CounterEvidence> = Vec::new();
+    let mut seen_ce: HashSet<String> = HashSet::new();
+    for g in active_gaps {
+        if matches!(
+            g.kind.as_str(),
+            "contradiction" | "prospective_trigger_fired" | "ticket_vs_doc" | "bet_review_due"
+        ) && seen_ce.insert(g.id.clone())
+        {
+            counter_evidence.push(CounterEvidence {
+                kind: g.kind.clone(),
+                title: g.scope.clone(),
+                path: g.files.first().cloned().unwrap_or_default(),
+                reason: format!("{} -> {}", g.expected, g.actual),
+            });
+            if counter_evidence.len() >= 3 {
+                return counter_evidence;
+            }
+        }
+    }
+
+    let hit_set: HashSet<&str> = returned_paths.iter().map(String::as_str).collect();
+    let hit_cats: HashSet<&str> = returned_paths
+        .iter()
+        .filter_map(|p| node_map.get(p).map(|n| n.category.as_str()))
+        .collect();
+    let q_terms: Vec<String> = FTS_TERM_RE
+        .find_iter(query)
+        .map(|m| m.as_str().to_lowercase())
+        .collect();
+    for e in edges {
+        if e.relation == "supersedes" && hit_set.contains(e.source.as_str()) {
+            if let Some(old_n) = node_map.get(&e.target) {
+                if seen_ce.insert(old_n.path.clone()) {
+                    counter_evidence.push(CounterEvidence {
+                        kind: "superseded_alternative".to_string(),
+                        title: old_n.title.clone(),
+                        path: old_n.path.clone(),
+                        reason: format!(
+                            "Prior approach `{}` was superseded by `{}`",
+                            old_n.path, e.source
+                        ),
+                    });
+                    if counter_evidence.len() >= 3 {
+                        return counter_evidence;
+                    }
+                }
+            }
+        }
+    }
+    let mut killed: Vec<&GraphFileNode> = node_map
+        .values()
+        .filter(|n| {
+            matches!(
+                n.status.to_lowercase().as_str(),
+                "retired" | "killed" | "rejected" | "deprecated"
+            ) && (hit_cats.contains(n.category.as_str())
+                || q_terms.iter().any(|t| {
+                    n.title.to_lowercase().contains(t.as_str())
+                        || n.path.to_lowercase().contains(t.as_str())
+                }))
+        })
+        .collect();
+    killed.sort_by(|a, b| b.inbound.cmp(&a.inbound).then_with(|| a.path.cmp(&b.path)));
+    for kn in killed {
+        if seen_ce.insert(kn.path.clone()) {
+            counter_evidence.push(CounterEvidence {
+                kind: format!("prior_{}", kn.status.to_lowercase()),
+                title: kn.title.clone(),
+                path: kn.path.clone(),
+                reason: format!(
+                    "Disconfirming record marked `{}` in related scope",
+                    kn.status
+                ),
+            });
+            if counter_evidence.len() >= 3 {
+                return counter_evidence;
+            }
+        }
+    }
+
+    for dt in decision_traces {
+        if seen_ce.insert(dt.clone()) {
+            counter_evidence.push(CounterEvidence {
+                kind: "decision_trace_tradeoff".to_string(),
+                title: "Shipped Compromise".to_string(),
+                path: cfg.traces_rel.clone(),
+                reason: dt.clone(),
+            });
+            if counter_evidence.len() >= 3 {
+                break;
+            }
+        }
+    }
+    counter_evidence
+}
+
 /// FTS5 seed retrieval + HippoRAG PPR with supersession redirection, capsules & traces.
 pub fn cmd_recall(
     cfg: &Config,
@@ -235,6 +358,27 @@ pub fn cmd_recall(
     include_capsules: bool,
     log_access: bool,
     diverse: bool,
+) -> Result<RecallResult, String> {
+    cmd_recall_with_lens(
+        cfg,
+        query,
+        top_k,
+        include_capsules,
+        log_access,
+        diverse,
+        "all",
+    )
+}
+
+/// Encoding-specificity lensed PPR recall (`all | strategy | prd | code | qa`).
+pub fn cmd_recall_with_lens(
+    cfg: &Config,
+    query: &str,
+    top_k: usize,
+    include_capsules: bool,
+    log_access: bool,
+    diverse: bool,
+    lens: &str,
 ) -> Result<RecallResult, String> {
     let gf = load_full_graph(&cfg.graph_json_path())?;
     let mut node_map: HashMap<String, GraphFileNode> = HashMap::with_capacity(gf.nodes.len());
@@ -279,8 +423,18 @@ pub fn cmd_recall(
         personalized_pagerank(&node_map, &gf.edges, &seeds, 0.55, 20)
     };
 
-    let mut ranked: Vec<(String, f64)> =
-        ppr_scores.into_iter().filter(|(_, sc)| *sc > 0.0).collect();
+    let mut ranked: Vec<(String, f64)> = ppr_scores
+        .into_iter()
+        .filter(|(_, sc)| *sc > 0.0)
+        .map(|(p, sc)| {
+            let m = node_map
+                .get(&p)
+                .map(|n| lens_multiplier(lens, &n.kind, &p, &n.title))
+                .unwrap_or(1.0);
+            let adj = (sc * m * 10000.0).round() / 10000.0;
+            (p, adj)
+        })
+        .collect();
     ranked.sort_by(|a, b| {
         b.1.partial_cmp(&a.1)
             .unwrap_or(Ordering::Equal)
@@ -347,109 +501,26 @@ pub fn cmd_recall(
 
     let returned_paths: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
     let active_gaps = crate::diagnose::load_active_gaps_for_paths(cfg, &returned_paths, 8);
+    let counter_evidence = collect_counter_evidence(
+        cfg,
+        query,
+        &returned_paths,
+        &active_gaps,
+        &decision_traces,
+        &node_map,
+        &gf.edges,
+    );
 
-    // Anti-Confirmation-Bias Steelman Slot: reserve up to 3 disconfirming items
-    // (contradictions, fired triggers, killed/superseded prior bets, or trade-offs).
-    let mut counter_evidence: Vec<CounterEvidence> = Vec::new();
-    let mut seen_ce: HashSet<String> = HashSet::new();
-    for g in &active_gaps {
-        if matches!(
-            g.kind.as_str(),
-            "contradiction" | "prospective_trigger_fired" | "ticket_vs_doc"
-        ) && seen_ce.insert(g.id.clone())
-        {
-            counter_evidence.push(CounterEvidence {
-                kind: g.kind.clone(),
-                title: g.scope.clone(),
-                path: g.files.first().cloned().unwrap_or_default(),
-                reason: format!("{} -> {}", g.expected, g.actual),
-            });
-            if counter_evidence.len() >= 3 {
-                break;
-            }
-        }
-    }
-    if counter_evidence.len() < 3 {
-        let hit_set: HashSet<&str> = returned_paths.iter().map(String::as_str).collect();
-        let hit_cats: HashSet<&str> = hits
-            .iter()
-            .filter_map(|h| node_map.get(&h.path).map(|n| n.category.as_str()))
-            .collect();
-        let q_terms: Vec<String> = FTS_TERM_RE
-            .find_iter(query)
-            .map(|m| m.as_str().to_lowercase())
-            .collect();
-        for e in &gf.edges {
-            if e.relation == "supersedes" && hit_set.contains(e.source.as_str()) {
-                if let Some(old_n) = node_map.get(&e.target) {
-                    if seen_ce.insert(old_n.path.clone()) {
-                        counter_evidence.push(CounterEvidence {
-                            kind: "superseded_alternative".to_string(),
-                            title: old_n.title.clone(),
-                            path: old_n.path.clone(),
-                            reason: format!(
-                                "Prior approach `{}` was superseded by `{}`",
-                                old_n.path, e.source
-                            ),
-                        });
-                        if counter_evidence.len() >= 3 {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        if counter_evidence.len() < 3 {
-            let mut killed: Vec<&GraphFileNode> = node_map
-                .values()
-                .filter(|n| {
-                    matches!(
-                        n.status.to_lowercase().as_str(),
-                        "retired" | "killed" | "rejected" | "deprecated"
-                    ) && (hit_cats.contains(n.category.as_str())
-                        || q_terms.iter().any(|t| {
-                            n.title.to_lowercase().contains(t.as_str())
-                                || n.path.to_lowercase().contains(t.as_str())
-                        }))
-                })
-                .collect();
-            killed.sort_by(|a, b| b.inbound.cmp(&a.inbound).then_with(|| a.path.cmp(&b.path)));
-            for kn in killed {
-                if seen_ce.insert(kn.path.clone()) {
-                    counter_evidence.push(CounterEvidence {
-                        kind: format!("prior_{}", kn.status.to_lowercase()),
-                        title: kn.title.clone(),
-                        path: kn.path.clone(),
-                        reason: format!(
-                            "Disconfirming record marked `{}` in related scope",
-                            kn.status
-                        ),
-                    });
-                    if counter_evidence.len() >= 3 {
-                        break;
-                    }
-                }
-            }
-        }
-    }
-    if counter_evidence.len() < 3 && !decision_traces.is_empty() {
-        for dt in &decision_traces {
-            if seen_ce.insert(dt.clone()) {
-                counter_evidence.push(CounterEvidence {
-                    kind: "decision_trace_tradeoff".to_string(),
-                    title: "Shipped Compromise".to_string(),
-                    path: cfg.traces_rel.clone(),
-                    reason: dt.clone(),
-                });
-                if counter_evidence.len() >= 3 {
-                    break;
-                }
-            }
-        }
-    }
+    let norm_lens = lens.trim().to_lowercase();
+    let lens_field = if norm_lens.is_empty() || norm_lens == "all" {
+        None
+    } else {
+        Some(norm_lens)
+    };
 
     Ok(RecallResult {
         query: query.to_string(),
+        lens: lens_field,
         seed_count,
         hits,
         decision_traces,

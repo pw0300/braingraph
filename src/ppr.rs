@@ -326,6 +326,92 @@ pub fn apply_lateral_inhibition(
     selected
 }
 
+/// Encoding Specificity Context Lenses: score multiplier tailored to caller workflow mode.
+pub fn lens_multiplier(lens: &str, kind: &str, path: &str, title: &str) -> f64 {
+    let l = lens.trim().to_lowercase();
+    if l.is_empty() || l == "all" {
+        return 1.0;
+    }
+    let hay = format!("{} {}", path, title).to_lowercase();
+    let has_any = |kws: &[&str]| kws.iter().any(|k| hay.contains(k));
+    match l.as_str() {
+        "strategy" => {
+            if kind == "code" {
+                0.65
+            } else if has_any(&[
+                "strategy",
+                "roadmap",
+                "vision",
+                "okr",
+                "pricing",
+                "architecture",
+                "adr",
+                "decision",
+                "positioning",
+                "canvas",
+                "bet",
+            ]) {
+                1.35
+            } else {
+                1.05
+            }
+        }
+        "prd" => {
+            if kind == "code" {
+                0.85
+            } else if has_any(&[
+                "prd",
+                "spec",
+                "story",
+                "stories",
+                "epic",
+                "ux",
+                "wireframe",
+                "flow",
+                "requirement",
+                "ticket",
+                "jira",
+                "linear",
+            ]) {
+                1.35
+            } else {
+                1.05
+            }
+        }
+        "code" => {
+            if kind == "code" {
+                1.40
+            } else if has_any(&["api", "schema", "architecture", "spec", "adr", "runbook"]) {
+                1.05
+            } else {
+                0.75
+            }
+        }
+        "qa" => {
+            if has_any(&[
+                "test",
+                "qa",
+                "spec",
+                "bug",
+                "incident",
+                "postmortem",
+                "eval",
+                "verify",
+                "check",
+                "ticket",
+                "issue",
+            ]) {
+                1.40
+            } else if kind == "code" {
+                1.10
+            } else {
+                0.80
+            }
+        }
+        _ => 1.0,
+    }
+}
+
 pub fn cmd_ppr(
     graph_path: &Path,
     seeds: &HashMap<String, f64>,

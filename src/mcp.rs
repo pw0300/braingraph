@@ -1,13 +1,15 @@
 //! Zero-dependency stdio JSON-RPC 2.0 Model Context Protocol (MCP) server.
 
 use crate::audit::cmd_audit;
+use crate::bets::{cmd_bet_add, cmd_bet_resolve, cmd_bet_scorecard};
 use crate::config::Config;
 use crate::diagnose::{cmd_check_pr, cmd_diagnose};
 use crate::memory_ops::{cmd_forget, cmd_remember};
+use crate::privacy::cmd_check_privacy;
 use crate::run_refresh;
-use crate::search::{cmd_recall, fts_bm25_search};
+use crate::search::{cmd_recall_with_lens, fts_bm25_search};
 use crate::tickets::{cmd_sync_tickets, SyncRequest};
-use crate::topology::{cmd_context, cmd_explain, cmd_path};
+use crate::topology::{cmd_context_with_lens, cmd_explain, cmd_path};
 use crate::traces::{cmd_trace_add, cmd_write_gate};
 use chrono::Local;
 use serde_json::{json, Value};
@@ -36,6 +38,7 @@ pub fn tool_definitions() -> Value {
                 "properties": {
                     "query": { "type": "string", "description": "Topic, architectural question, or symbol" },
                     "top_k": { "type": "integer", "default": 8 },
+                    "lens": { "type": "string", "enum": ["all", "strategy", "prd", "code", "qa"], "default": "all", "description": "Encoding-specificity workflow lens" },
                     "include_capsules": { "type": "boolean", "default": true },
                     "diverse": { "type": "boolean", "default": false }
                 },
@@ -49,7 +52,8 @@ pub fn tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "top_k": { "type": "integer", "default": 8 }
+                    "top_k": { "type": "integer", "default": 8 },
+                    "lens": { "type": "string", "enum": ["all", "strategy", "prd", "code", "qa"], "default": "all", "description": "Encoding-specificity workflow lens" }
                 },
                 "required": ["query"]
             }
@@ -188,6 +192,35 @@ pub fn tool_definitions() -> Value {
                     "base": { "type": "string", "default": "main", "description": "Git base branch/ref for diff comparison" }
                 }
             }
+        },
+        {
+            "name": "bg_bet",
+            "description": "Hindsight Calibration Ledger (`prediction-ledger.md`): log immutable ex-ante bets, append outcomes (`hit|miss|partial`), or compute Brier score calibration.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["add", "resolve", "scorecard"], "description": "Ledger action" },
+                    "domain": { "type": "string" },
+                    "prediction": { "type": "string" },
+                    "confidence": { "type": "number", "description": "Confidence percent (0..100)" },
+                    "kill_criterion": { "type": "string", "default": "" },
+                    "review_date": { "type": "string", "description": "ISO YYYY-MM-DD review trigger" },
+                    "id": { "type": "string", "description": "Bet ID for resolve (e.g. BET-001)" },
+                    "outcome": { "type": "string", "enum": ["hit", "miss", "partial"] },
+                    "notes": { "type": "string", "default": "" }
+                },
+                "required": ["action"]
+            }
+        },
+        {
+            "name": "bg_check_privacy",
+            "description": "Scan Markdown docs against keep-out.txt privacy blocklist and optionally verify verbatim quotes + dropped-negation ellipses against raw/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "quotes": { "type": "boolean", "default": false, "description": "Also check quoted spans against raw/ sources for dropped negations" }
+                }
+            }
         }
     ])
 }
@@ -306,7 +339,8 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
                 .get("diverse")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
-            match cmd_recall(cfg, query, top_k, caps, true, diverse) {
+            let lens = args.get("lens").and_then(|v| v.as_str()).unwrap_or("all");
+            match cmd_recall_with_lens(cfg, query, top_k, caps, true, diverse, lens) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }
@@ -318,7 +352,8 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
                 .and_then(|v| v.as_u64())
                 .unwrap_or(8)
                 .clamp(1, 25) as usize;
-            match cmd_context(cfg, query, top_k) {
+            let lens = args.get("lens").and_then(|v| v.as_str()).unwrap_or("all");
+            match cmd_context_with_lens(cfg, query, top_k, lens) {
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }
@@ -456,6 +491,60 @@ fn dispatch_tool_call(cfg: &Config, id: Value, name: &str, args: &Value) -> Valu
                 Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
                 Err(e) => err_tool(id, e),
             }
+        }
+        "bg_bet" => {
+            let action = s_arg(args, "action").to_lowercase();
+            match action.as_str() {
+                "add" => {
+                    let conf = args
+                        .get("confidence")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(-1.0);
+                    match cmd_bet_add(
+                        cfg,
+                        s_arg(args, "domain"),
+                        s_arg(args, "prediction"),
+                        conf,
+                        s_arg(args, "kill_criterion"),
+                        s_arg(args, "review_date"),
+                        today,
+                    ) {
+                        Ok(res) => {
+                            ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default())
+                        }
+                        Err(e) => err_tool(id, e),
+                    }
+                }
+                "resolve" => match cmd_bet_resolve(
+                    cfg,
+                    s_arg(args, "id"),
+                    s_arg(args, "outcome"),
+                    s_arg(args, "notes"),
+                    today,
+                ) {
+                    Ok(res) => ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default()),
+                    Err(e) => err_tool(id, e),
+                },
+                "scorecard" => {
+                    let sc = cmd_bet_scorecard(cfg, today);
+                    ok_text(id, serde_json::to_string_pretty(&sc).unwrap_or_default())
+                }
+                _ => err_tool(
+                    id,
+                    format!(
+                        "Unknown bg_bet action `{}` (expected add|resolve|scorecard)",
+                        action
+                    ),
+                ),
+            }
+        }
+        "bg_check_privacy" => {
+            let quotes = args
+                .get("quotes")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let res = cmd_check_privacy(cfg, None, quotes, None);
+            ok_text(id, serde_json::to_string_pretty(&res).unwrap_or_default())
         }
         _ => err_tool(id, format!("Unknown tool: {}", name)),
     }

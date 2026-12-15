@@ -1,6 +1,6 @@
 [package]
 name = "braingraph"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "MIT"
 description = "Local-first Cognitive & Topological Memory Engine and MCP server uniting specs, decisions, code, and behavioral-psychology safeguards across product, engineering, and knowledge professions"

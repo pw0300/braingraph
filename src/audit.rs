@@ -85,6 +85,8 @@ pub struct AuditResult {
     pub availability_parroting: Vec<ParrotingAlert>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sunk_cost_zombies: Vec<ZombieProjectAlert>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bet_scorecard: Option<crate::bets::BetScorecard>,
     pub non_md_bloat: NonMdBloat,
 }
 
@@ -388,6 +390,9 @@ pub fn cmd_audit(
     let dup_cnt = dup_groups.len();
     let dup_sample = dup_groups.into_iter().take(10).collect();
 
+    let sc = crate::bets::cmd_bet_scorecard(cfg, today);
+    let bet_scorecard = if sc.total_bets > 0 { Some(sc) } else { None };
+
     AuditResult {
         date: today.format("%Y-%m-%d").to_string(),
         profile: cfg.profile.clone(),
@@ -405,6 +410,7 @@ pub fn cmd_audit(
         l1_memory_violations: l1_findings,
         availability_parroting,
         sunk_cost_zombies,
+        bet_scorecard,
         non_md_bloat: non_md,
     }
 }

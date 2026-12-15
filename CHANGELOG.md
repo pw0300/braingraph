@@ -2,6 +2,22 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.7.0] - 2026-12-15
+
+### Added
+- **Hindsight Calibration Ledger (`src/bets.rs`, `braingraph bet add|resolve|scorecard`, MCP `bg_bet`)**:
+  - Logs immutable ex-ante product/architecture predictions into `prediction-ledger.md` (`BET-001`, etc.) with `Confidence %`, `Kill Criterion`, and `Review Date`.
+  - Appends outcomes (`hit | miss | partial`) without allowing hindsight rewrites of original confidence/prediction, computes calibrated Brier Score + confidence buckets, and emits `bet_review_due` gaps in `diagnose` / `refresh` when open bets pass their review date.
+- **Peak-End Burst Damping (`src/scanner.rs`, `src/search.rs`)**:
+  - Records deduplicated ISO dates (`days: [...]`) alongside `count` in `access_stats.json`, so `10` co-retrieval hits on a single hype day count as `1` spaced FSRS reinforcement rather than inflating memory stability.
+- **Encoding Specificity Context Lenses (`src/ppr.rs`, `src/search.rs`, `src/topology.rs`)**:
+  - Added `--lens all | strategy | prd | code | qa` to `recall`, `context`, MCP `bg_recall`, and MCP `bg_context`, dynamically weighting retrieval scores to match the caller's workflow mode, while attaching `counter_evidence` to `ContextBundle` too.
+- **Native Rust Privacy & Verbatim-Quote Guard (`src/privacy.rs`, `braingraph check-privacy`, MCP `bg_check_privacy`)**:
+  - Scans active Markdown docs against `keep-out.txt` whole-word blocklists and, with `--quotes`, verifies `"verbatim quote" (source_key ...)` spans against `raw/` sources including dropped-negation detection inside `...` ellipses.
+- **Sharpened Product/Engineering Positioning (`README.md`, `assets/`)**:
+  - Leads with a tight Claude Code / Cursor / Git Product-Engineering wedge, prebuilt GitHub Release binaries above source builds, real CLI output demo above the fold, and plain-English outcomes before mathematical details.
+- **Expanded stdio MCP Server**: now exposes **16** built-in tools (added `bg_bet` and `bg_check_privacy`, plus `lens` on `bg_recall` and `bg_context`).
+
 ## [0.6.0] - 2026-12-15
 
 ### Added
