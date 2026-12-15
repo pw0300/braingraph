@@ -278,7 +278,7 @@ pub fn cmd_audit(
             }
         })
         .collect();
-    availability_parroting.sort_by(|a, b| b.cited_in.len().cmp(&a.cited_in.len()));
+    availability_parroting.sort_by_key(|a| std::cmp::Reverse(a.cited_in.len()));
 
     // 2. Sunk-Cost Zombie Detector: live domains accumulating >= 4 active planning docs with zero execution links
     let mut dom_docs: HashMap<&str, Vec<&crate::scanner::DocNode>> = HashMap::new();
@@ -351,7 +351,7 @@ pub fn cmd_audit(
             }
         }
     }
-    sunk_cost_zombies.sort_by(|a, b| b.active_docs.cmp(&a.active_docs));
+    sunk_cost_zombies.sort_by_key(|a| std::cmp::Reverse(a.active_docs));
 
     let non_md = if include_binaries {
         scan_non_md_bloat(cfg)
