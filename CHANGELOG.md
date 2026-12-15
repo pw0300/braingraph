@@ -2,6 +2,22 @@
 
 All notable changes to BrainGraph are documented here.
 
+## [0.6.0] - 2026-12-15
+
+### Added
+- **Behavioral Psychology Safeguards for Product & Knowledge Teams**:
+  - **Anti-Confirmation-Bias Steelman Slot (`src/search.rs`)**: `bg_recall` (`RecallResult.counter_evidence`) reserves up to 3 disconfirming items (active contradictions, fired triggers, killed/superseded prior bets, and shipped compromises) on every retrieval.
+  - **Prospective Memory `trigger_watcher` (`src/diagnose.rs`, `src/lib.rs`)**: parses `YYYY-MM-DD`, `YYYY-MM`, and `Q1..Q4 YYYY` deadlines—plus file/module references—in `decision-traces.md`, automatically promoting expired workarounds to open `prospective_trigger_fired` gaps during `refresh` and `check-pr`.
+  - **Zeigarnik Open-Loop Tension (`src/scanner.rs`)**: counts unresolved commitments (`- [ ]`, `TBD`, `pending sign-off`, `NEEDS_DECISION`, `status: open-decision`) and applies a bounded anti-decay boost on `universe: live` active documents.
+  - **Availability-Bias Parroting Detector (`src/audit.rs`)**: flags point-in-time incident/bug notes cited across `>= 3` forward-planning documents.
+  - **Sunk-Cost Zombie Detector (`src/audit.rs`)**: surfaces `universe: live` domains accumulating `>= 4` active planning documents over 30–60+ days with zero linked code, tickets, or evidence.
+- **Universe Lifecycle & Reverse Inbound Consumers (`src/scanner.rs`, `src/graph.rs`, `src/contradictions.rs`, `src/topology.rs`, `src/diagnose.rs`)**:
+  - Added `universe: live | leftover | ghost` frontmatter support (`files_v2` SQLite cache) so parked legacy notes (`leftover`) and aspirational specs (`ghost`) do not pollute contradictions, Sheaf symbol drift, or $H_1$ holes.
+  - Added `external-consumers.md` parsing (`check-pr`) and `-uall` untracked matching so broken downstream repos, hooks, and schedulers surface before merge.
+- **Cross-Profession Domain Profiles (`src/config.rs`, `braingraph init --profile`)**:
+  - Built-in profiles for `product`, `legal`, `finance`, `clinical`, `consulting`, `research`, and `sales` tuning folder roots, starter traces, and behavioral audit keywords.
+- **ICM Import Pointer Support (`src/lint.rs`)**: exempts single-line `@AGENTS.md` pointer files from broken-link noise.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

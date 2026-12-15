@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 520" width="1120" height="520" role="img" aria-label="BrainGraph v0.6.0 Architecture">
+  <defs>
+    <style>
+      .bg { fill: #0D1117; stroke: #30363D; stroke-width: 1.5; }
+      .panel { fill: #161B22; stroke: #30363D; stroke-width: 1.2; }
+      .card { fill: #0D1117; stroke: #2D3748; stroke-width: 1; }
+      .accent-blue { stroke: #38BDF8; }
+      .accent-amber { stroke: #F59E0B; }
+      .accent-green { stroke: #10B981; }
+      .h1 { font: 700 20px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .sub { font: 400 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
+      .kicker { font: 700 11px 'Segoe UI', system-ui, -apple-system, sans-serif; letter-spacing: 1.2px; }
+      .title { font: 700 14px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F1F5F9; }
+      .body { font: 400 12px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
+      .mono { font: 600 11.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #E2E8F0; }
+      .arrow { stroke: #64748B; stroke-width: 2; fill: none; }
+      .arrow-amber { stroke: #F59E0B; stroke-width: 2; fill: none; }
+    </style>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#64748B"/>
+    </marker>
+    <marker id="arrA" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0,1 L7,4 L0,7 Z" fill="#F59E0B"/>
+    </marker>
+  </defs>
+
+  <rect x="2" y="2" width="1116" height="516" rx="16" class="bg"/>
+  <text x="36" y="42" class="h1">BrainGraph v0.6.0 — Single-Binary Cognitive &amp; Topological Engine</text>
+  <text x="36" y="64" class="sub">Zero cloud · Zero LLM API cost · Pure Rust + Embedded SQLite FTS5 + Stdio MCP + Behavioral Safeguards</text>
+
+  <!-- Column 1: Inputs (Realities) -->
+  <rect x="36" y="92" width="286" height="392" rx="12" class="panel"/>
+  <text x="56" y="120" class="kicker" fill="#38BDF8">1. REALITY INPUTS</text>
+
+  <rect x="54" y="138" width="250" height="72" rx="8" class="card accent-blue"/>
+  <text x="68" y="160" class="title">Specs, Memos &amp; Wikis</text>
+  <text x="68" y="179" class="body">Markdown · universe: live | leftover | ghost</text>
+  <text x="68" y="196" class="mono">superseded_by · open loops · claims</text>
+
+  <rect x="54" y="222" width="250" height="72" rx="8" class="card accent-green"/>
+  <text x="68" y="244" class="title">Source Code &amp; Git History</text>
+  <text x="68" y="263" class="body">RS · PY · TS/JS · Go · SH · PS1 symbols</text>
+  <text x="68" y="280" class="mono">AST imports · co_change hyperedges</text>
+
+  <rect x="54" y="306" width="250" height="72" rx="8" class="card accent-amber"/>
+  <text x="68" y="328" class="title">Tickets &amp; External Consumers</text>
+  <text x="68" y="347" class="body">Jira · Linear · GitHub · Inbound paths</text>
+  <text x="68" y="364" class="mono">implements_ticket · external-consumers.md</text>
+
+  <rect x="54" y="390" width="250" height="76" rx="8" class="card"/>
+  <text x="68" y="412" class="title">7 Domain Profiles (--profile)</text>
+  <text x="68" y="431" class="body">product · legal · finance · clinical</text>
+  <text x="68" y="448" class="body">consulting · research · sales</text>
+
+  <!-- Arrows 1 -> 2 -->
+  <line x1="322" y1="220" x2="364" y2="220" class="arrow" marker-end="url(#arr)"/>
+  <line x1="322" y1="340" x2="364" y2="340" class="arrow-amber" marker-end="url(#arrA)"/>
+
+  <!-- Column 2: Rust Core -->
+  <rect x="372" y="92" width="380" height="392" rx="12" class="panel"/>
+  <text x="392" y="120" class="kicker" fill="#F59E0B">2. RUST ENGINE (SQLITE FTS5 + GRAPH)</text>
+
+  <rect x="390" y="138" width="344" height="76" rx="8" class="card"/>
+  <text x="406" y="160" class="title">Parallel Scanner + SQLite FTS5</text>
+  <text x="406" y="179" class="body">Rayon mtime cache (`files_v2`), BM25 retrieval,</text>
+  <text x="406" y="196" class="mono">optional sqlite-vec 768-dim kNN boost</text>
+
+  <rect x="390" y="226" width="344" height="114" rx="8" class="card accent-amber"/>
+  <text x="406" y="248" class="title">Algebraic Topology &amp; Drift Engines</text>
+  <text x="406" y="268" class="body">• Supersession 0.85x PPR redirect + DAG cycle lint</text>
+  <text x="406" y="286" class="body">• Forman-Ricci curvature + H1 Doc↔Code holes</text>
+  <text x="406" y="304" class="body">• Sheaf symbol drift + 3-way Ticket drift</text>
+  <text x="406" y="322" class="body">• Unit-aware Contradictions + Trace suppression</text>
+
+  <rect x="390" y="352" width="344" height="114" rx="8" class="card accent-green"/>
+  <text x="406" y="374" class="title">Behavioral Psychology Guards (v0.6)</text>
+  <text x="406" y="394" class="body">• Steelman Counter-Evidence slot (Confirmation Bias)</text>
+  <text x="406" y="412" class="body">• Prospective trigger_watcher (Compromise Debt)</text>
+  <text x="406" y="430" class="body">• Zeigarnik open-loop anti-decay + FSRS spacing</text>
+  <text x="406" y="448" class="body">• Availability Parroting &amp; Sunk-Cost Zombie audit</text>
+
+  <!-- Arrows 2 -> 3 -->
+  <line x1="752" y1="190" x2="794" y2="190" class="arrow" marker-end="url(#arr)"/>
+  <line x1="752" y1="350" x2="794" y2="350" class="arrow-amber" marker-end="url(#arrA)"/>
+
+  <!-- Column 3: Agent & Human Outputs -->
+  <rect x="802" y="92" width="282" height="392" rx="12" class="panel"/>
+  <text x="822" y="120" class="kicker" fill="#10B981">3. AGENT &amp; TEAM SURFACES</text>
+
+  <rect x="820" y="138" width="246" height="82" rx="8" class="card accent-green"/>
+  <text x="834" y="160" class="title">14 Built-in Stdio MCP Tools</text>
+  <text x="834" y="179" class="mono">bg_recall · bg_context · bg_search</text>
+  <text x="834" y="196" class="mono">bg_diagnose · bg_check_pr · bg_trace</text>
+  <text x="834" y="211" class="body">Works in Claude, Cursor, VS Code</text>
+
+  <rect x="820" y="232" width="246" height="82" rx="8" class="card accent-amber"/>
+  <text x="834" y="254" class="title">Closed-Loop Remediation</text>
+  <text x="834" y="273" class="mono">DIAGNOSIS.md + diagnostics.json</text>
+  <text x="834" y="290" class="body">Expected → Actual → Gap → Fix cards</text>
+  <text x="834" y="305" class="body">+ External Consumer PR impact gate</text>
+
+  <rect x="820" y="326" width="246" height="68" rx="8" class="card"/>
+  <text x="834" y="348" class="title">L1.5 Context Capsules</text>
+  <text x="834" y="367" class="body">25-line dense semantic briefs per</text>
+  <text x="834" y="382" class="body">cluster; prevents context bloat</text>
+
+  <rect x="820" y="406" width="246" height="60" rx="8" class="card"/>
+  <text x="834" y="428" class="title">Interactive Graph Viewer</text>
+  <text x="834" y="448" class="mono">.braingraph/graph.html (offline)</text>
+</svg>

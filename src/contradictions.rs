@@ -230,7 +230,8 @@ pub fn cmd_contradictions_detailed(
             !matches!(
                 n.status.as_str(),
                 "superseded" | "archived" | "retired" | "deprecated"
-            ) && !low.contains("/archive/")
+            ) && !matches!(n.universe.as_str(), "ghost" | "leftover")
+                && !low.contains("/archive/")
                 && !low.contains("/_archive")
         })
         .collect();

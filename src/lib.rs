@@ -232,6 +232,12 @@ pub fn run_refresh(
             matched_trace: None,
         });
     }
+    let traces = diagnose::load_decision_traces(&cfg.traces_file);
+    diag_gaps.extend(diagnose::evaluate_prospective_triggers(
+        &traces,
+        &cfg.traces_rel,
+        today,
+    ));
     let diag_rep = diagnose::write_diagnostics(cfg, today, diag_gaps)?;
 
     let cap_json = if !skip_capsules {

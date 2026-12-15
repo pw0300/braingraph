@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 470" width="1120" height="470" role="img" aria-label="Universal 3-Plane Cognitive Memory Across Professions">
+  <defs>
+    <style>
+      .bg { fill: #0D1117; stroke: #30363D; stroke-width: 1.5; }
+      .hdr { fill: #161B22; stroke: #30363D; stroke-width: 1; }
+      .row-even { fill: #0D1117; }
+      .row-odd { fill: #121720; }
+      .h1 { font: 700 20px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .sub { font: 400 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
+      .th { font: 700 12px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #E2E8F0; letter-spacing: 0.6px; }
+      .prof { font: 700 13.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .cmd { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #38BDF8; }
+      .cell { font: 400 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #CBD5E1; }
+      .trace { font: 400 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #FCD34D; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1116" height="466" rx="16" class="bg"/>
+  <text x="36" y="42" class="h1">Universal Cognitive Memory — One Three-Plane Engine Across 7 Professions</text>
+  <text x="36" y="64" class="sub">Every knowledge discipline separates Intent (Plane 1), Executed Reality (Plane 2), and Dated Compromises (Plane 3): `braingraph init --profile &lt;name&gt;`</text>
+
+  <rect x="32" y="84" width="1056" height="38" rx="6" class="hdr"/>
+  <text x="48" y="108" class="th">PROFESSION &amp; PROFILE</text>
+  <text x="275" y="108" class="th">PLANE 1: INTENT / POLICY</text>
+  <text x="530" y="108" class="th">PLANE 2: REALITY EVIDENCE</text>
+  <text x="805" y="108" class="th">PLANE 3: PROSPECTIVE TRACE</text>
+
+  <!-- Row 1: Product & Eng -->
+  <rect x="32" y="124" width="1056" height="46" class="row-even"/>
+  <text x="48" y="146" class="prof">Product &amp; Engineering</text>
+  <text x="48" y="162" class="cmd">--profile product</text>
+  <text x="275" y="152" class="cell">PRDs, Roadmaps, Specs</text>
+  <text x="530" y="152" class="cell">Source Code + Jira/GitHub</text>
+  <text x="805" y="152" class="trace">MVP shortcut &amp; scale trigger</text>
+
+  <!-- Row 2: Legal & Compliance -->
+  <rect x="32" y="170" width="1056" height="46" class="row-odd"/>
+  <text x="48" y="192" class="prof">Legal &amp; Compliance</text>
+  <text x="48" y="208" class="cmd">--profile legal</text>
+  <text x="275" y="198" class="cell">Playbooks, Master Policies</text>
+  <text x="530" y="198" class="cell">Executed Redlines, Amendments</text>
+  <text x="805" y="198" class="trace">Indemnity exception &amp; renewal date</text>
+
+  <!-- Row 3: Finance & VC -->
+  <rect x="32" y="216" width="1056" height="46" class="row-even"/>
+  <text x="48" y="238" class="prof">Finance, PE &amp; VC</text>
+  <text x="48" y="254" class="cmd">--profile finance</text>
+  <text x="275" y="244" class="cell">IC Memos, Valuation Models</text>
+  <text x="530" y="244" class="cell">Quarterly KPIs, Ledger Actuals</text>
+  <text x="805" y="244" class="trace">Waived covenant &amp; exit re-eval</text>
+
+  <!-- Row 4: Clinical & Healthcare -->
+  <rect x="32" y="262" width="1056" height="46" class="row-odd"/>
+  <text x="48" y="284" class="prof">Clinical &amp; Biotech</text>
+  <text x="48" y="300" class="cmd">--profile clinical</text>
+  <text x="275" y="290" class="cell">Clinical SOPs, Trial Protocols</text>
+  <text x="530" y="290" class="cell">Deviation Logs, Audit Reports</text>
+  <text x="805" y="290" class="trace">Temporary triage override &amp; review</text>
+
+  <!-- Row 5: Strategy Consulting -->
+  <rect x="32" y="308" width="1056" height="46" class="row-even"/>
+  <text x="48" y="330" class="prof">Strategy Consulting</text>
+  <text x="48" y="346" class="cmd">--profile consulting</text>
+  <text x="275" y="336" class="cell">SOWs, Operating Models, Decks</text>
+  <text x="530" y="336" class="cell">Field Interviews, Client Data</text>
+  <text x="805" y="336" class="trace">Political constraint &amp; Phase 2 trigger</text>
+
+  <!-- Row 6: R&D / Science -->
+  <rect x="32" y="354" width="1056" height="46" class="row-odd"/>
+  <text x="48" y="376" class="prof">Research &amp; Science</text>
+  <text x="48" y="392" class="cmd">--profile research</text>
+  <text x="275" y="382" class="cell">Hypotheses, Grant Proposals</text>
+  <text x="530" y="382" class="cell">Lab Logs, Negative Results</text>
+  <text x="805" y="382" class="trace">Proxy ablation &amp; replication check</text>
+
+  <!-- Row 7: Revenue / Deal Desk -->
+  <rect x="32" y="400" width="1056" height="46" class="row-even"/>
+  <text x="48" y="422" class="prof">Sales &amp; Deal Desk</text>
+  <text x="48" y="438" class="cmd">--profile sales</text>
+  <text x="275" y="428" class="cell">Pricing Floors, ICP Playbooks</text>
+  <text x="530" y="428" class="cell">CRM Deals, Approved Quotes</text>
+  <text x="805" y="428" class="trace">Custom discount floor &amp; QBR step-up</text>
+</svg>

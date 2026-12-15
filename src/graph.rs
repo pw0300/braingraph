@@ -88,6 +88,10 @@ struct GraphNodeJson {
     date: String,
     last_verified: Option<String>,
     status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    universe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_loops: Option<usize>,
     inbound: usize,
     outbound: usize,
     access_count: usize,
@@ -113,7 +117,13 @@ pub fn is_actionable_orphan_candidate(n: &DocNode) -> bool {
         .unwrap_or_default();
     !matches!(
         fname.as_str(),
-        "index.md" | "log.md" | "readme.md" | "00-index.md" | "hubs.md"
+        "index.md"
+            | "log.md"
+            | "readme.md"
+            | "00-index.md"
+            | "hubs.md"
+            | "external-consumers.md"
+            | "decision-traces.md"
     ) && n.category != "archives"
         && n.category != "tickets"
 }
@@ -297,6 +307,8 @@ pub fn cmd_build_graph(
             category: n.category.clone(),
             lang: None,
             status: n.status.clone(),
+            universe: n.universe.clone(),
+            open_loops: n.open_loops,
             date: n.date.format("%Y-%m-%d").to_string(),
             decay_score: n.decay_score,
             title: n.title.clone(),
@@ -312,6 +324,8 @@ pub fn cmd_build_graph(
             category: "code".to_string(),
             lang: Some(cn.lang.clone()),
             status: "active".to_string(),
+            universe: "live".to_string(),
+            open_loops: 0,
             date: cn.date.format("%Y-%m-%d").to_string(),
             decay_score: cn.decay_score,
             title: cn.title.clone(),
@@ -356,6 +370,16 @@ pub fn cmd_build_graph(
             date: n.date.format("%Y-%m-%d").to_string(),
             last_verified: n.last_verified.map(|d| d.format("%Y-%m-%d").to_string()),
             status: n.status.clone(),
+            universe: if n.universe != "live" {
+                Some(n.universe.clone())
+            } else {
+                None
+            },
+            open_loops: if n.open_loops > 0 {
+                Some(n.open_loops)
+            } else {
+                None
+            },
             inbound: n.inbound_count,
             outbound: n.outbound_resolved.len(),
             access_count: n.access_count,
@@ -375,6 +399,8 @@ pub fn cmd_build_graph(
             date: cn.date.format("%Y-%m-%d").to_string(),
             last_verified: None,
             status: "active".to_string(),
+            universe: None,
+            open_loops: None,
             inbound: cn.inbound_count,
             outbound: cn.outbound_count,
             access_count: 0,

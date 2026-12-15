@@ -44,11 +44,22 @@ pub struct DiagnosticsReport {
     pub gaps: Vec<DiagnosticGap>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExternalConsumer {
+    pub consumer: String,
+    pub kind: String,
+    pub target_prefix: String,
+    pub location: String,
+    pub impact: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct CheckPrResult {
     pub base: String,
     pub changed_files: Vec<String>,
     pub affected_open_gaps: Vec<DiagnosticGap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected_external_consumers: Vec<ExternalConsumer>,
     pub high_count: usize,
     pub passed: bool,
 }
@@ -57,6 +68,7 @@ pub struct CheckPrResult {
 pub struct TraceRow {
     pub domain: String,
     pub compromise: String,
+    pub trigger: String,
     pub sources_stems: HashSet<String>,
     pub numbers: HashSet<String>,
     pub domain_tokens: HashSet<String>,
@@ -85,6 +97,7 @@ pub fn load_decision_traces(traces_path: &Path) -> Vec<TraceRow> {
         }
         let domain = cols[0].to_string();
         let compromise = cols[3].to_string();
+        let trigger = cols.get(4).copied().unwrap_or("").to_string();
         let full_low = trimmed.to_lowercase();
 
         let mut sources_stems = HashSet::new();
@@ -119,6 +132,7 @@ pub fn load_decision_traces(traces_path: &Path) -> Vec<TraceRow> {
         rows.push(TraceRow {
             domain,
             compromise,
+            trigger,
             sources_stems,
             numbers,
             domain_tokens,
@@ -382,6 +396,159 @@ pub fn cmd_diagnose(
     })
 }
 
+static ISO_DATE_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"\b(\d{4})-(\d{2})(?:-(\d{2}))?\b").unwrap());
+static QUARTER_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\bQ([1-4])\s+(20\d{2})\b").unwrap());
+
+fn parse_trigger_date(trigger: &str) -> Option<NaiveDate> {
+    if let Some(cap) = ISO_DATE_RE.captures(trigger) {
+        let y: i32 = cap[1].parse().ok()?;
+        let m: u32 = cap[2].parse().ok()?;
+        let d: u32 = cap
+            .get(3)
+            .and_then(|g| g.as_str().parse().ok())
+            .unwrap_or(1);
+        if let Some(dt) = NaiveDate::from_ymd_opt(y, m, d) {
+            return Some(dt);
+        }
+    }
+    if let Some(cap) = QUARTER_RE.captures(trigger) {
+        let q: u32 = cap[1].parse().ok()?;
+        let y: i32 = cap[2].parse().ok()?;
+        let m = match q {
+            1 => 1,
+            2 => 4,
+            3 => 7,
+            _ => 10,
+        };
+        return NaiveDate::from_ymd_opt(y, m, 1);
+    }
+    None
+}
+
+/// Prospective Memory watcher: turns passive `Re-eval Trigger` rows in `decision-traces.md`
+/// into active `prospective_trigger_fired` diagnostic gaps when their deadline arrives.
+pub fn evaluate_prospective_triggers(
+    traces: &[TraceRow],
+    traces_rel: &str,
+    today: NaiveDate,
+) -> Vec<DiagnosticGap> {
+    let mut gaps = Vec::new();
+    for (idx, tr) in traces.iter().enumerate() {
+        let Some(due) = parse_trigger_date(&tr.trigger) else {
+            continue;
+        };
+        if today < due {
+            continue;
+        }
+        let overdue_days = (today - due).num_days();
+        let severity = if overdue_days >= 90 { "HIGH" } else { "MEDIUM" };
+        gaps.push(DiagnosticGap {
+            id: format!("prospective-trigger-{}", idx + 1),
+            kind: "prospective_trigger_fired".to_string(),
+            severity: severity.to_string(),
+            status: "open".to_string(),
+            scope: tr.domain.clone(),
+            expected: format!(
+                "Re-evaluate compromise '{}' when trigger '{}' fires",
+                tr.compromise, tr.trigger
+            ),
+            actual: format!("Trigger date {} reached (today: {})", due, today),
+            gap: format!("Prospective memory trigger fired for '{}'", tr.domain),
+            fix: format!(
+                "Review '{}' in `{}`: retire workaround or set the next trigger date.",
+                tr.compromise, traces_rel
+            ),
+            files: vec![traces_rel.to_string()],
+            matched_trace: Some(format!("{} — {}", tr.domain, tr.compromise)),
+        });
+    }
+    gaps
+}
+
+pub fn load_external_consumers(cfg: &Config) -> Vec<ExternalConsumer> {
+    let mut candidates = vec![
+        cfg.output_dir.join("external-consumers.md"),
+        cfg.root_dir.join("docs/external-consumers.md"),
+    ];
+    if let Some(parent) = cfg.traces_file.parent() {
+        candidates.push(parent.join("external-consumers.md"));
+    }
+    let mut seen_paths = HashSet::new();
+    let mut rows = Vec::new();
+    for p in candidates {
+        if !p.is_file() || !seen_paths.insert(p.clone()) {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&p) else {
+            continue;
+        };
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('|')
+                || trimmed.starts_with("|---")
+                || trimmed.contains("| Consumer |")
+            {
+                continue;
+            }
+            let cols: Vec<&str> = trimmed
+                .trim_matches('|')
+                .split('|')
+                .map(str::trim)
+                .collect();
+            if cols.len() < 5 {
+                continue;
+            }
+            let consumer = cols[0].to_string();
+            let kind = cols[1].to_string();
+            let location = cols[3].trim_matches('`').to_string();
+            let impact = cols[4].to_string();
+            for seg in cols[2].split(',') {
+                let clean = seg
+                    .trim()
+                    .trim_matches('`')
+                    .replace('\\', "/")
+                    .trim_start_matches("./")
+                    .to_string();
+                if clean.is_empty() || clean == "—" || clean == "-" {
+                    continue;
+                }
+                rows.push(ExternalConsumer {
+                    consumer: consumer.clone(),
+                    kind: kind.clone(),
+                    target_prefix: clean,
+                    location: location.clone(),
+                    impact: impact.clone(),
+                });
+            }
+        }
+    }
+    rows
+}
+
+fn match_external_consumers(cfg: &Config, changed_files: &[String]) -> Vec<ExternalConsumer> {
+    if changed_files.is_empty() {
+        return Vec::new();
+    }
+    let consumers = load_external_consumers(cfg);
+    let mut matched = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    for c in consumers {
+        let pfx = c.target_prefix.as_str();
+        let pfx_trim = pfx.trim_end_matches('/');
+        let hit = changed_files.iter().any(|cf| {
+            cf == pfx_trim
+                || cf.starts_with(pfx)
+                || (!pfx.ends_with('/') && cf.starts_with(&format!("{}/", pfx_trim)))
+        });
+        if hit && seen.insert((c.consumer.clone(), c.location.clone())) {
+            matched.push(c);
+        }
+    }
+    matched
+}
+
 pub fn cmd_check_pr(cfg: &Config, base: &str) -> Result<CheckPrResult, String> {
     let mut changed: HashSet<String> = HashSet::new();
     if cfg.root_dir.join(".git").exists() {
@@ -413,7 +580,7 @@ pub fn cmd_check_pr(cfg: &Config, base: &str) -> Result<CheckPrResult, String> {
         if let Ok(st) = Command::new("git")
             .arg("-C")
             .arg(&cfg.root_dir)
-            .args(["status", "--porcelain"])
+            .args(["status", "--porcelain", "-uall"])
             .output()
         {
             if st.status.success() {
@@ -468,11 +635,39 @@ pub fn cmd_check_pr(cfg: &Config, base: &str) -> Result<CheckPrResult, String> {
     }
 
     let rep = load_diagnostics(cfg)?;
-    let affected_open_gaps: Vec<DiagnosticGap> = rep
+    let mut affected_open_gaps: Vec<DiagnosticGap> = rep
         .gaps
         .into_iter()
         .filter(|g| g.status == "open" && g.files.iter().any(|f| impacted.contains(f)))
         .collect();
+
+    // Check if any changed file is directly referenced by a Decision Trace re-eval trigger
+    let traces = load_decision_traces(&cfg.traces_file);
+    for (idx, tr) in traces.iter().enumerate() {
+        let trig_low = tr.trigger.to_lowercase();
+        let hit_file = changed_files.iter().find(|cf| {
+            let cf_low = cf.to_lowercase();
+            let base = cf_low.rsplit('/').next().unwrap_or(&cf_low);
+            trig_low.contains(&cf_low) || (!base.is_empty() && trig_low.contains(base))
+        });
+        if let Some(cf) = hit_file {
+            affected_open_gaps.push(DiagnosticGap {
+                id: format!("prospective-change-trigger-{}", idx + 1),
+                kind: "prospective_trigger_fired".to_string(),
+                severity: "HIGH".to_string(),
+                status: "open".to_string(),
+                scope: tr.domain.clone(),
+                expected: format!("Review compromise '{}' when `{}` changes", tr.compromise, cf),
+                actual: format!("Changed file `{}` matched trigger '{}'", cf, tr.trigger),
+                gap: format!("Prospective trigger fired on change to `{}`", cf),
+                fix: format!("Re-evaluate `{}` against compromise '{}'", cf, tr.compromise),
+                files: vec![cf.clone(), cfg.traces_rel.clone()],
+                matched_trace: Some(format!("{} — {}", tr.domain, tr.compromise)),
+            });
+        }
+    }
+
+    let affected_external_consumers = match_external_consumers(cfg, &changed_files);
     let high_count = affected_open_gaps
         .iter()
         .filter(|g| g.severity == "HIGH")
@@ -482,6 +677,7 @@ pub fn cmd_check_pr(cfg: &Config, base: &str) -> Result<CheckPrResult, String> {
         base: base.to_string(),
         changed_files,
         affected_open_gaps,
+        affected_external_consumers,
         high_count,
         passed: high_count == 0,
     })

@@ -17,6 +17,10 @@ pub struct GraphFileNode {
     pub lang: Option<String>,
     #[serde(default = "default_status")]
     pub status: String,
+    #[serde(default = "default_universe")]
+    pub universe: String,
+    #[serde(default)]
+    pub open_loops: usize,
     #[serde(default)]
     pub date: String,
     #[serde(default = "default_decay")]
@@ -36,6 +40,9 @@ fn default_kind() -> String {
 }
 fn default_status() -> String {
     "active".to_string()
+}
+fn default_universe() -> String {
+    "live".to_string()
 }
 fn default_decay() -> f64 {
     50.0

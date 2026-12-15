@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="BrainGraph Reproducible Retrieval Benchmark">
+  <defs>
+    <style>
+      .bg { fill: #0D1117; stroke: #30363D; stroke-width: 1.5; }
+      .grid { stroke: #21262D; stroke-width: 1; stroke-dasharray: 4 4; }
+      .h1 { font: 700 20px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #F8FAFC; }
+      .sub { font: 400 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94A3B8; }
+      .lbl { font: 600 13px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #E2E8F0; }
+      .val { font: 700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #F8FAFC; }
+      .val-dim { font: 700 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #94A3B8; }
+      .axis { font: 400 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #64748B; }
+    </style>
+  </defs>
+
+  <rect x="2" y="2" width="1116" height="416" rx="16" class="bg"/>
+  <text x="36" y="42" class="h1">Reproducible Retrieval Benchmark (`examples/demo-repo`, 12 Queries)</text>
+  <text x="36" y="64" class="sub">Zero network calls · Run locally via `braingraph --root examples/demo-repo eval --suite examples/demo-repo/benchmark.json`</text>
+
+  <!-- Legend -->
+  <rect x="756" y="30" width="14" height="14" rx="3" fill="#475569"/>
+  <text x="778" y="42" class="sub">BM25 Only (SQLite FTS5)</text>
+  <rect x="940" y="30" width="14" height="14" rx="3" fill="#10B981"/>
+  <text x="962" y="42" class="sub">BrainGraph PPR</text>
+
+  <!-- Chart area: x=260 to 1000 (width 740 = 100%) -->
+  <line x1="260" y1="95" x2="260" y2="360" stroke="#30363D" stroke-width="1.5"/>
+  <line x1="445" y1="95" x2="445" y2="360" class="grid"/>
+  <line x1="630" y1="95" x2="630" y2="360" class="grid"/>
+  <line x1="815" y1="95" x2="815" y2="360" class="grid"/>
+  <line x1="1000" y1="95" x2="1000" y2="360" class="grid"/>
+
+  <text x="255" y="382" class="axis" text-anchor="middle">0%</text>
+  <text x="445" y="382" class="axis" text-anchor="middle">25%</text>
+  <text x="630" y="382" class="axis" text-anchor="middle">50%</text>
+  <text x="815" y="382" class="axis" text-anchor="middle">75%</text>
+  <text x="1000" y="382" class="axis" text-anchor="middle">100%</text>
+
+  <!-- Row 1: Hit@1 (66.7% vs 100%) -->
+  <text x="36" y="132" class="lbl">Hit@1 Accuracy</text>
+  <rect x="260" y="108" width="493" height="18" rx="4" fill="#475569"/>
+  <text x="763" y="122" class="val-dim">0.667</text>
+  <rect x="260" y="130" width="740" height="20" rx="4" fill="#10B981"/>
+  <text x="1010" y="145" class="val">1.000</text>
+
+  <!-- Row 2: Hit@3 (91.7% vs 100%) -->
+  <text x="36" y="200" class="lbl">Hit@3 Accuracy</text>
+  <rect x="260" y="176" width="679" height="18" rx="4" fill="#475569"/>
+  <text x="949" y="190" class="val-dim">0.917</text>
+  <rect x="260" y="198" width="740" height="20" rx="4" fill="#10B981"/>
+  <text x="1010" y="213" class="val">1.000</text>
+
+  <!-- Row 3: MRR@5 (79.4% vs 100%) -->
+  <text x="36" y="268" class="lbl">MRR@5 Score</text>
+  <rect x="260" y="244" width="588" height="18" rx="4" fill="#475569"/>
+  <text x="858" y="258" class="val-dim">0.794</text>
+  <rect x="260" y="266" width="740" height="20" rx="4" fill="#10B981"/>
+  <text x="1010" y="281" class="val">1.000</text>
+
+  <!-- Row 4: Supersession Traps Passed (0% vs 100%) -->
+  <text x="36" y="336" class="lbl">Supersession Traps (v1→v2)</text>
+  <rect x="260" y="312" width="12" height="18" rx="4" fill="#F43F5E"/>
+  <text x="282" y="326" class="val-dim" fill="#FB7185">0 / 4 (0.0%)</text>
+  <rect x="260" y="334" width="740" height="20" rx="4" fill="#F59E0B"/>
+  <text x="1010" y="349" class="val" fill="#FCD34D">4 / 4 (100%)</text>
+</svg>

@@ -40,6 +40,14 @@ pub struct RecallHit {
     pub capsule: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct CounterEvidence {
+    pub kind: String,
+    pub title: String,
+    pub path: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Serialize)]
 pub struct RecallResult {
     pub query: String,
@@ -47,6 +55,8 @@ pub struct RecallResult {
     pub hits: Vec<RecallHit>,
     pub decision_traces: Vec<String>,
     pub active_gaps: Vec<crate::diagnose::DiagnosticGap>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub counter_evidence: Vec<CounterEvidence>,
 }
 
 pub fn sanitize_fts_query(query: &str) -> String {
@@ -338,11 +348,112 @@ pub fn cmd_recall(
     let returned_paths: Vec<String> = hits.iter().map(|h| h.path.clone()).collect();
     let active_gaps = crate::diagnose::load_active_gaps_for_paths(cfg, &returned_paths, 8);
 
+    // Anti-Confirmation-Bias Steelman Slot: reserve up to 3 disconfirming items
+    // (contradictions, fired triggers, killed/superseded prior bets, or trade-offs).
+    let mut counter_evidence: Vec<CounterEvidence> = Vec::new();
+    let mut seen_ce: HashSet<String> = HashSet::new();
+    for g in &active_gaps {
+        if matches!(
+            g.kind.as_str(),
+            "contradiction" | "prospective_trigger_fired" | "ticket_vs_doc"
+        ) && seen_ce.insert(g.id.clone())
+        {
+            counter_evidence.push(CounterEvidence {
+                kind: g.kind.clone(),
+                title: g.scope.clone(),
+                path: g.files.first().cloned().unwrap_or_default(),
+                reason: format!("{} -> {}", g.expected, g.actual),
+            });
+            if counter_evidence.len() >= 3 {
+                break;
+            }
+        }
+    }
+    if counter_evidence.len() < 3 {
+        let hit_set: HashSet<&str> = returned_paths.iter().map(String::as_str).collect();
+        let hit_cats: HashSet<&str> = hits
+            .iter()
+            .filter_map(|h| node_map.get(&h.path).map(|n| n.category.as_str()))
+            .collect();
+        let q_terms: Vec<String> = FTS_TERM_RE
+            .find_iter(query)
+            .map(|m| m.as_str().to_lowercase())
+            .collect();
+        for e in &gf.edges {
+            if e.relation == "supersedes" && hit_set.contains(e.source.as_str()) {
+                if let Some(old_n) = node_map.get(&e.target) {
+                    if seen_ce.insert(old_n.path.clone()) {
+                        counter_evidence.push(CounterEvidence {
+                            kind: "superseded_alternative".to_string(),
+                            title: old_n.title.clone(),
+                            path: old_n.path.clone(),
+                            reason: format!(
+                                "Prior approach `{}` was superseded by `{}`",
+                                old_n.path, e.source
+                            ),
+                        });
+                        if counter_evidence.len() >= 3 {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if counter_evidence.len() < 3 {
+            let mut killed: Vec<&GraphFileNode> = node_map
+                .values()
+                .filter(|n| {
+                    matches!(
+                        n.status.to_lowercase().as_str(),
+                        "retired" | "killed" | "rejected" | "deprecated"
+                    ) && (hit_cats.contains(n.category.as_str())
+                        || q_terms.iter().any(|t| {
+                            n.title.to_lowercase().contains(t.as_str())
+                                || n.path.to_lowercase().contains(t.as_str())
+                        }))
+                })
+                .collect();
+            killed.sort_by(|a, b| b.inbound.cmp(&a.inbound).then_with(|| a.path.cmp(&b.path)));
+            for kn in killed {
+                if seen_ce.insert(kn.path.clone()) {
+                    counter_evidence.push(CounterEvidence {
+                        kind: format!("prior_{}", kn.status.to_lowercase()),
+                        title: kn.title.clone(),
+                        path: kn.path.clone(),
+                        reason: format!(
+                            "Disconfirming record marked `{}` in related scope",
+                            kn.status
+                        ),
+                    });
+                    if counter_evidence.len() >= 3 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if counter_evidence.len() < 3 && !decision_traces.is_empty() {
+        for dt in &decision_traces {
+            if seen_ce.insert(dt.clone()) {
+                counter_evidence.push(CounterEvidence {
+                    kind: "decision_trace_tradeoff".to_string(),
+                    title: "Shipped Compromise".to_string(),
+                    path: cfg.traces_rel.clone(),
+                    reason: dt.clone(),
+                });
+                if counter_evidence.len() >= 3 {
+                    break;
+                }
+            }
+        }
+    }
+
     Ok(RecallResult {
         query: query.to_string(),
         seed_count,
         hits,
         decision_traces,
         active_gaps,
+        counter_evidence,
     })
 }

@@ -214,7 +214,9 @@ pub fn run_lint(cfg: &Config) -> LintResult {
                 }
             }
             let is_synced_source = rel.starts_with(&sources_prefix);
-            if !is_synced_source {
+            let trimmed = text.trim();
+            let is_import_pointer = trimmed.starts_with('@') && trimmed.lines().count() <= 2;
+            if !is_synced_source && !is_import_pointer {
                 let clean = strip_code_spans(&text);
                 for target in extract_markdown_links(&rel, &clean) {
                     let (no_ext, _) = split_stem_ext(&target);

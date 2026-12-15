@@ -1,103 +1,157 @@
-# BrainGraph
+<p align="center">
+  <img src="assets/hero-banner.png" alt="BrainGraph — Cognitive & Topological Memory Engine" width="100%" />
+</p>
 
-**A single-binary, zero-API-cost Rust memory engine & MCP server that stops AI coding agents from hallucinating stale specs.**
+<h1 align="center">BrainGraph</h1>
 
-BrainGraph unifies your **Markdown docs** and **source code** into one local knowledge graph, catches **numeric contradictions** before specs drift apart, logs **Ideal-vs-Compromise Decision Traces**, and ranks retrieval with **supersession-aware HippoRAG Personalized PageRank (PPR)** — all over embedded SQLite FTS5 + stdio MCP.
+<p align="center">
+  <strong>AI memory tools store facts. Product and leadership teams fail from cognitive biases and unrecorded compromises.</strong>
+</p>
 
-> **Zero cloud. Zero API keys. Zero Python/Node runtime required.**
-
----
-
-## Why BrainGraph Exists
-
-Most AI memory tools solve the wrong half of the problem for engineering teams:
-
-| Tool | Storage | Docs + Code Unified? | Handles `superseded_by` Traps? | Contradiction Radar | Decision Traces | External Runtime / API Cost |
-|---|---|---|---|---|---|---|
-| **Mem0** | Cloud / DB | Docs/chat only | Partial | No | No | Cloud or Python + LLM calls |
-| **Graphiti (Zep)** | Neo4j / DB | Events/entities | Temporal intervals | Manual | No | Neo4j + LLM extraction calls |
-| **Cognee** | Vector + Graph DB | Unstructured docs | No | No | No | Python + LLM extraction calls |
-| **Basic Memory** | Markdown + SQLite | Docs only | No | No | No | Python MCP server |
-| **Graphify** | Code AST + HTML | Code + docs | No | No | No | Python + LLM synthesis |
-| **BrainGraph** | **Git Markdown + SQLite FTS5** | **Yes (docs + code)** | **Yes (0.85x PPR redirect)** | **Yes (unit-aware)** | **Yes (`bg_record_trace`)** | **None (1 Rust binary)** |
-
-### Core Capabilities (v0.3.0)
-
-1. **Supersession Traps (`v1` vs. `v2` Spec Poisoning) & DAG Lint:** Legacy `v1` specs repeat old keywords heavily, causing naive BM25/vector search to feed deprecated architecture to your coding agent. BrainGraph pre-redirects `0.85` of seed mass across `superseded_by` edges onto canonical targets, attenuates `superseded` nodes (`0.15x`), and validates via 3-color DFS in `braingraph lint` that supersession chains contain zero cycles.
-2. **Unified Docs <-> Code Context + Git Commit Hypergraphs:** Extracts symbols (`fn`, `struct`, `class`, `def`, `function`, `interface`) and imports across Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell, linking Markdown references (`INFERRED`), AST imports (`EXTRACTED`), and `git log` commit co-changes ($1/(|e|-1)$ weighted hyperedges with homeostatic downscaling).
-3. **Forman-Ricci Curvature, $H_1$ Doc <-> Code Holes & Archival Hysteresis:** Computes Augmented Forman-Ricci curvature ($4 - \deg(u) - \deg(v) + 3\triangle(e)$) to pinpoint structural bottleneck bridges (`FRC < 0`), detects unfilled 4-cycle Doc <-> Code $H_1$ holes where coupled modules lack linked specs, and prevents premature archival churn with a 60-day zero-access hysteresis guard.
-4. **Decision Traces (Ideal vs. Real-Life Compromise):** Facts change; why you shipped a pragmatic workaround disappears. BrainGraph gives agents `bg_record_trace` so they record *Ideal Claim -> Contradicting Fact -> Compromise Shipped -> Re-eval Trigger* alongside architectural links.
-5. **Unit-Aware Contradiction + Sheaf Doc <-> Code Drift Radar:** Surfaces numeric drift (`$49` vs. `$79`, `14 days` vs. `30 days`, `%`, scope counts) across active docs with shared sentence context — plus **Doc <-> Code symbol drift** when a spec cites a removed `` `symbol()` `` — while skipping heading numbers (`### 2.2`) and `superseded` specs.
-6. **FSRS Dual-Strength Decay, Synaptic Tagging & Cortical Lateral Inhibition:** Models spaced durability ($R(t) = (1 + t/(9 S_{\text{eff}}))^{-1}$), attenuates uncaptured raw notes past `14` days, packs Information-Bottleneck `Signal:` lines into 25-line capsules, and prevents sibling-draft crowding with `--diverse` / `diverse` recall.
-7. **Day-1 Agent Ergonomics (`remember`, `forget`, `setup`, `watch`):** Capture atomic facts directly into Markdown + FTS5 (`braingraph remember` / `bg_remember`), non-destructively retire stale specs (`braingraph forget` / `bg_forget`), merge IDE configs in one command (`braingraph setup claude --write`), and auto-refresh on file edits (`braingraph watch`).
+<p align="center">
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-v0.6.0-f59e0b?style=flat-square" alt="Version v0.6.0" /></a>
+  <img src="https://img.shields.io/badge/rust-single%20binary-0f172a?style=flat-square&logo=rust" alt="Pure Rust Single Binary" />
+  <img src="https://img.shields.io/badge/MCP-14%20built--in%20tools-10b981?style=flat-square" alt="14 MCP Tools" />
+  <img src="https://img.shields.io/badge/profiles-7%20professions-38bdf8?style=flat-square" alt="7 Profession Profiles" />
+  <img src="https://img.shields.io/badge/API%20cost-%240%20local--first-6366f1?style=flat-square" alt="Zero API Cost" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-cbd5e1?style=flat-square" alt="MIT License" /></a>
+</p>
 
 ---
 
-## Architecture
+## The Thesis: Storage Is Solved. Reality Drift & Cognitive Bias Are Not.
 
-```mermaid
-flowchart LR
-    Repo["Repo Docs (*.md) + Source Code (.rs/.py/.ts/.go/.sh)"] --> Scan["Parallel Rayon Scanner + SQLite mtime Cache"]
-    Scan --> FTS["Embedded SQLite FTS5 (docs_fts)"]
-    Scan --> CodeG["Symbols + imports (EXTRACTED) + references_code (INFERRED)"]
-    Scan --> Claims["Unit-Aware Claims -> contradictions.md"]
-    FTS --> Recall["HippoRAG PPR Recall + Supersession Redirect"]
-    CodeG --> Graph["Unified graph.json + Label-Propagation Communities + graph.html"]
-    Graph --> Recall
-    Recall --> MCP["Built-in stdio MCP Server (11 tools)"]
-    Traces["Decision Traces + Write Gate"] --> MCP
+Every AI memory framework today (Mem0, Zep/Graphiti, Cognee, vector RAG) optimizes **fact recall** — retrieving chunks that look textually similar to your prompt.
+
+In real product, engineering, legal, and investment teams, failures rarely come from a missing chat log. They happen in the **Reality Gap**:
+
+1. **Intents vs. Shipped Reality drift silently:** Your PRD says `$49/mo` and `14-day onboarding`; billing code enforces `$79` and `30 days`; Jira closes tickets no spec mentions.
+2. **Compromises evaporate while deadlines stay:** Someone ships a pragmatic shortcut ("good enough until 10 enterprise logos"), writes it in Slack, and two quarters later nobody remembers *why* — or *when* the trigger to revisit fired.
+3. **Similarity search amplifies human cognitive biases:** Vector similarity is a mathematical **confirmation bias machine** — it retrieves notes that agree with your framing while hiding killed experiments, contradictions, open commitments, and vivid incident parroting.
+
+**BrainGraph** closes that loop in a single local Rust binary over **embedded SQLite FTS5 + stdio MCP** — with **zero cloud dependencies** and **zero LLM API calls**.
+
+<p align="center">
+  <img src="assets/reality-gap-visual.png" alt="The Reality Gap: Specs & Ideals vs. Shipped Reality bridged by Decision Traces" width="100%" />
+</p>
+
+---
+
+## Six Behavioral Psychology Safeguards (Not Just Graph RAG)
+
+Most memory systems treat notes as flat text. BrainGraph encodes **human cognitive psychology** directly into Rust ranking, diagnostics, and hygiene audits:
+
+<p align="center">
+  <img src="assets/psychology-pm-map.svg" alt="Six Behavioral Psychology Safeguards in BrainGraph" width="100%" />
+</p>
+
+| Cognitive Mechanism | How AI RAG / Teams Fail | What BrainGraph Does in Code |
+|---|---|---|
+| **Confirmation Bias** | Similarity search feeds you docs agreeing with your query, hiding killed bets. | **Steelman Counter-Evidence (`RecallResult.counter_evidence`):** reserves 1–3 slots on `bg_recall` for contradictions, fired triggers, retired priors, and tradeoffs. |
+| **Prospective Memory** | Workarounds ("revisit Q3 / when file X changes") rot because nothing watches the trigger. | **Trigger Watcher (`evaluate_prospective_triggers`):** parses dates (`YYYY-MM-DD`, `YYYY-MM`, `Q1..Q4 YYYY`) & file paths in `decision-traces.md`, promoting due rows to open gaps. |
+| **Availability Heuristic** | One dramatic bug gets parroted into every strategy deck, PRD, and roadmap. | **Availability Parroting Audit (`availability_parroting`):** flags incident/outage notes cited across `>= 3` forward-planning documents. |
+| **Zeigarnik Effect** | Unresolved decisions (`TBD`, `- [ ]`, `open-decision`) fade at the same rate as closed notes. | **Open-Loop Anti-Decay (`count_open_loops`):** protects live unfinished commitments from memory decay until resolved. |
+| **Sunk-Cost Escalation** | Teams write v8 specs for unshipped "zombie" bets because killing them feels like loss. | **Zombie & Universe Guards (`sunk_cost_zombies` + `universe:`):** flags domains with high doc churn & zero shipped execution; isolates `ghost` specs & `leftover` legacies. |
+| **Memory Interference** | Keyword-heavy `v1` specs poison `v2` retrieval; sibling drafts crowd top-k context. | **0.85x Supersession Redirect + Lateral Inhibition:** funnels `v1` seed mass onto canonical `v2` targets (`4/4` traps passed) and diversifies sibling hits (`--diverse`). |
+
+---
+
+## Beyond Software: One Engine Across 7 Professions
+
+Software repos happen to have `.rs`/`.py`/`.ts` files and Jira tickets. **The underlying invariant is universal across every high-stakes knowledge profession**:
+
+- **Plane 1 (Intent / Policy):** What we promised or hypothesized (`PRDs`, `Playbooks`, `IC Memos`, `Clinical SOPs`)
+- **Plane 2 (Reality Evidence):** What actually executed (`Source Code + Tickets`, `Redlined Contracts`, `Ledger Actuals`, `Trial Deviations`)
+- **Plane 3 (Prospective Decision Trace):** What compromise we knowingly accepted — and the trigger that forces us to re-evaluate it
+
+<p align="center">
+  <img src="assets/professions-matrix.svg" alt="Universal 3-Plane Cognitive Memory Across 7 Professions" width="100%" />
+</p>
+
+Initialize any workspace with a domain-tuned preset (configuring folders, starter traces, and behavioral bias keywords):
+
+```bash
+braingraph init --profile product      # Docs + Code + Jira/GitHub 3-way drift (default)
+braingraph init --profile legal        # Policies, MSAs, Redlines & Dispute Parroting
+braingraph init --profile finance      # IC Memos, Models, KPIs & Drawdown Triggers
+braingraph init --profile clinical     # SOPs, Trials & Adverse-Event Parroting
+braingraph init --profile consulting   # SOWs, Fieldwork & Political Compromises
+braingraph init --profile research     # Hypotheses, Null Results & Experiments
+braingraph init --profile sales        # Pricing Floors, Deals & Discount Triggers
 ```
 
 ---
 
-## Measured Benchmarks (`examples/demo-repo`)
+## Architecture & Topological Drift Radar
 
-Reproducible locally with zero network calls via `braingraph --root examples/demo-repo eval --suite examples/demo-repo/benchmark.json` (12 queries including 4 deliberate `v1` vs. `v2` supersession traps):
+BrainGraph treats your documentation and codebase as one topological complex — finding drift *before* agents hallucinate or PRs ship broken contracts:
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="BrainGraph v0.6.0 Architecture" width="100%" />
+</p>
+
+- **3-Way Reality Alignment (`Tickets <-> PRDs <-> Code`):** Syncs Jira (incl. ADF), Linear, GitHub Issues, or Generic JSON (`bg_sync_tickets`), extracts git commit issue links (`implements_ticket`), and flags `stale_doc_for_ticket` or numeric `ticket_vs_doc` contradictions.
+- **Sheaf Symbol Drift & $H_1$ Holes:** Flags specs referencing removed code functions (`` `removed_fn()` ``), detects coupled code modules lacking shared spec links (unclosed 4-cycles), and pinpoints structural bottlenecks via Forman-Ricci curvature ($4 - \deg(u) - \deg(v) + 3\triangle(e)$).
+- **Reverse Inbound Consumers (`external-consumers.md`):** Links only walk outward; `braingraph check-pr` also flags external repos, hooks, or cron jobs whose target paths you just modified.
+- **Universe Lifecycle (`universe: live | leftover | ghost`):** Tag aspirational proposals `ghost` and parked history `leftover` so real-world drift checks never cry wolf on future ideas.
+
+---
+
+## Reproducible Benchmarks (`examples/demo-repo`)
+
+Run locally in ~2 seconds with **zero network calls** via `braingraph --root examples/demo-repo eval --suite examples/demo-repo/benchmark.json` (12 queries including 4 deliberate `v1` vs. `v2` supersession traps):
+
+<p align="center">
+  <img src="assets/benchmark-chart.svg" alt="BM25 Only vs BrainGraph PPR Benchmark" width="100%" />
+</p>
 
 | Strategy | Hit@1 | Hit@3 | Hit@5 | MRR@5 | Supersession Traps Passed |
 |---|---:|---:|---:|---:|---:|
 | **`bm25_only` (SQLite FTS5)** | 0.667 | 0.917 | 1.000 | 0.794 | **0 / 4** (`0.0%`) |
 | **`braingraph_ppr` (FTS5 + HippoRAG PPR)** | **1.000** | **1.000** | **1.000** | **1.000** | **4 / 4** (`100.0%`) |
 
-> Single-pass `braingraph --root examples/demo-repo refresh` builds `16` nodes (`11` docs, `5` code), `5` communities, `27` confidence-tagged edges (`20` `EXTRACTED`, `7` `INFERRED`), `2` unit-aware contradictions, and `graph.html` in `2.07s` cold (zero network calls).
+---
+
+## How BrainGraph Compares
+
+| Tool | Storage | Docs + Code Unified? | Handles `superseded_by` Traps? | Contradictions & $H_1$ Topology | Behavioral Safeguards & Traces | External Runtime / API Cost |
+|---|---|---|---|---|---|---|
+| **Mem0** | Cloud / DB | Docs/chat only | Partial | No | No | Cloud or Python + LLM calls |
+| **Graphiti (Zep)** | Neo4j / DB | Events/entities | Temporal intervals | Manual | No | Neo4j + LLM extraction calls |
+| **Cognee** | Vector + Graph | Unstructured docs | No | No | No | Python + LLM extraction calls |
+| **Graphify** | Code AST + HTML | Code + docs | No | No | No | Python + LLM synthesis |
+| **BrainGraph v0.6** | **Git Markdown + SQLite FTS5** | **Yes (+ Jira/Linear/GH)** | **Yes (`0.85x` PPR redirect)** | **Yes (Sheaf + FRC + $H_1$)** | **Yes (Steelman + Triggers + Bias Audit)** | **None (1 Rust binary)** |
 
 ---
 
 ## Quickstart (30 Seconds)
 
-### 1. Install
-
 ```bash
+# Install from source
+git clone https://github.com/pw0300/braingraph.git
+cd braingraph
 cargo install --path .
 ```
 
-Or build directly from source:
-
-```bash
-git clone https://github.com/<your-handle>/braingraph.git
-cd braingraph
-cargo build --release
-# binary at target/release/braingraph (or braingraph.exe on Windows)
-```
-
-### 2. Initialize, Wire Your IDE & Index Any Repository
+Wire BrainGraph into any repository and AI coding agent:
 
 ```bash
 cd /path/to/your-project
-braingraph init                  # optional: creates braingraph.toml + docs/decision-traces.md
-braingraph setup claude --write  # writes/merges .mcp.json (or `cursor` / `vscode` / `print`)
-braingraph refresh               # builds FTS5 index, graph.json, HUBS.md, contradictions.md, capsules, graph.html
-braingraph remember "PostgreSQL connection pool max is 32 in prod" --topic "db-pool"
-braingraph watch                 # keeps FTS5 + graph fresh on file changes
+braingraph init --profile product    # or legal | finance | clinical | consulting | research | sales
+braingraph setup claude --write      # auto-configures .mcp.json (`cursor` / `vscode` / `print`)
+braingraph refresh                   # builds FTS5, graph.json, DIAGNOSIS.md, HUBS.md, capsules, graph.html
+braingraph recall "billing pricing"  # returns ranked hits + active_gaps + Steelman counter-evidence
+braingraph audit                     # flags orphans, availability parroting & sunk-cost zombies
+braingraph check-pr --base main      # PR gate: scoped gaps, fired triggers & inbound external consumers
 ```
 
-Open `.braingraph/graph.html` directly in any browser to explore communities, code symbols, and `EXTRACTED` / `INFERRED` / `AMBIGUOUS` edges offline.
+Open `.braingraph/graph.html` in any browser to explore clusters, symbols, and `EXTRACTED` / `INFERRED` / `AMBIGUOUS` edges completely offline.
 
 ---
 
-## Connect as an MCP Server (Claude Code, Cursor, VS Code, Windsurf)
+## Built-In Stdio MCP Server (14 Tools)
 
-Add BrainGraph to your `.mcp.json` or IDE MCP settings:
+Add BrainGraph to `.mcp.json` (or run `braingraph setup claude --write`):
 
 ```json
 {
@@ -110,34 +164,31 @@ Add BrainGraph to your `.mcp.json` or IDE MCP settings:
 }
 ```
 
-### Exposed MCP Tools (14 Built-In)
-
 | Tool | Purpose |
 |---|---|
-| `bg_search` | Fast SQLite FTS5 BM25 keyword search (`doc`, `code`, or `all`) |
-| `bg_recall` | Supersession-aware HippoRAG PPR retrieval + L1.5 capsules + decision traces + `active_gaps` |
+| `bg_search` | Fast SQLite FTS5 BM25 search across docs, code, and tickets |
+| `bg_recall` | Supersession-aware HippoRAG PPR + L1.5 capsules + `active_gaps` + **Steelman `counter_evidence`** |
 | `bg_context` | Unified docs + code symbols + capsules + traces + `active_gaps` bundle for a topic |
-| `bg_explain` | Inspect a doc/code node's community, symbols, and edges by confidence |
+| `bg_explain` | Inspect a node's community, symbols, and edges grouped by confidence |
 | `bg_path` | Shortest confidence-weighted path connecting any two doc or code nodes |
-| `bg_diagnose` | Closed-loop `Expected -> Actual -> Gap -> Fix` diagnostics report (Trace-suppressed) |
-| `bg_check_pr` | Git-diff scoped PR gate surfacing open gaps touching changed files or 1-hop links |
-| `bg_write_gate` | Mem0-style pre-write gate (`ADD` / `UPDATE` / `NOOP`) to prevent duplicate docs |
-| `bg_record_trace` | Atomically append an Ideal-vs-Compromise row to `decision-traces.md` |
+| `bg_diagnose` | Closed-loop `Expected -> Actual -> Gap -> Fix` + fired prospective triggers |
+| `bg_check_pr` | Git-diff PR gate: scoped gaps, fired triggers, and **inbound external consumers** |
+| `bg_write_gate` | Pre-write deduplication gate (`ADD` / `UPDATE` / `NOOP`) |
+| `bg_record_trace` | Atomically append an Ideal-vs-Compromise row + trigger to `decision-traces.md` |
 | `bg_remember` | Capture a crisp Markdown memory note and upsert SQLite FTS5 immediately |
-| `bg_forget` | Non-destructively mark a memory/doc `retired` or `superseded` + patch `graph.json` |
-| `bg_sync_tickets` | Sync Jira/Linear/GitHub/Generic tickets into `.braingraph/sources/` for 3-way drift detection |
-| `bg_health` | Doc/code/community counts, orphans, duplicate stems, and L1 budget checks |
-| `bg_refresh` | Re-scan docs + code and recompile FTS5, graph, contradictions, diagnosis, capsules, HTML |
+| `bg_forget` | Non-destructively retire/supersede a doc and patch `graph.json` |
+| `bg_sync_tickets` | Sync Jira/Linear/GitHub/Generic tickets into 3-way `Tickets <-> Docs <-> Code` checks |
+| `bg_health` | Orphans, L1 budget, availability-bias parroting, and sunk-cost zombie audit |
+| `bg_refresh` | Single-pass scan + FTS5, graph, topology, diagnostics, capsules, HTML compilation |
 
----
-
-## CLI Reference
+<details>
+<summary><strong>Full CLI & Configuration Reference</strong></summary>
 
 ```bash
-braingraph init [--force]
+braingraph init [--force] [--profile product|legal|finance|clinical|consulting|research|sales]
 braingraph refresh [--skip-capsules] [--no-code] [--json]
 braingraph search "<query>" [--kind all|doc|code] [--limit 10] [--json]
-braingraph recall "<query>" [--top-k 8] [--no-capsules] [--json]
+braingraph recall "<query>" [--top-k 8] [--no-capsules] [--diverse] [--json]
 braingraph context "<query>" [--top-k 8] [--json]
 braingraph explain <node> [--json]
 braingraph path <from> <to> [--json]
@@ -157,45 +208,10 @@ braingraph eval --suite benchmark.json [--json]
 braingraph mcp
 ```
 
-### Offline or Live 3-Way `Tickets <-> Docs <-> Code` Sync
-
-```bash
-# Sync Jira JSON export (handles Atlassian ADF descriptions + duplicate issuelinks)
-braingraph sync jira --file examples/sample-tickets-jira.json
-
-# Or pull directly from GitHub CLI / Linear / Jira API:
-braingraph sync github --repo my-org/my-repo
-```
-
-BrainGraph stores synced tickets under `.braingraph/sources/<provider>/`, links commits referencing `PROJ-101` or `#42` directly to modified source files (`implements_ticket`), flags numeric drift between tickets and PRDs (`ticket-vs-doc`), and surfaces 3-way `Tickets <-> Code <-> Docs` holes in `.braingraph/HUBS.md`.
-
----
-
-## Configuration (`braingraph.toml`)
-
-BrainGraph auto-detects `docs/` / `wiki/` / `notes/` and `src/` / `tools/` / `apps/` if no config file exists. Customize via `braingraph.toml`:
-
-```toml
-docs_dirs = ["docs"]
-code_dirs = ["src"]
-output_dir = ".braingraph"
-traces_file = "docs/decision-traces.md"
-# memory_dir = ".claude/memory"         # optional: enforce <= 40 lines & <= 3 KB per L1 memory file
-# qmd_db = "~/.cache/qmd/index.sqlite"    # optional: sqlite-vec 768-dim cosine kNN boost
-exclude_dirs = []
-stopwords = []
-```
-
----
-
-## Scope & Roadmap
-
-- **Current parser:** Lightweight regex extraction for Python, Rust, TypeScript/JavaScript, Go, PowerShell, and Shell keeps the binary self-contained with fast incremental builds. Full `tree-sitter` AST parsing is planned next.
-- **Embeddings:** Embedded FTS5 BM25 + HippoRAG graph diffusion runs 100% standalone; optional sqlite-vec semantic kNN enrichment activates automatically when `qmd_db` is configured.
-- **Topology & Memory Mechanics:** Includes Forman-Ricci curvature bottleneck detection, Homological Doc <-> Code $H_1$ holes, 60-day archival hysteresis, and built-in `braingraph watch` / `setup` / `remember` / `forget`. Effective resistance ($R_{\text{eff}}$) multi-path bridge scoring is planned for v0.4.
+</details>
 
 ---
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Built with zero cloud dependencies so engineering, product, and knowledge teams own their institutional judgment permanently.

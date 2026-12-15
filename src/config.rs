@@ -30,6 +30,8 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct TomlConfig {
+    #[serde(default = "default_profile")]
+    pub profile: String,
     #[serde(default)]
     pub docs_dirs: Vec<String>,
     #[serde(default)]
@@ -46,14 +48,93 @@ pub struct TomlConfig {
     pub exclude_dirs: Vec<String>,
     #[serde(default)]
     pub stopwords: Vec<String>,
+    #[serde(default)]
+    pub planning_keywords: Vec<String>,
+    #[serde(default)]
+    pub incident_keywords: Vec<String>,
+}
+
+fn default_profile() -> String {
+    "product".to_string()
 }
 
 fn default_output_dir() -> String {
     ".braingraph".to_string()
 }
 
+pub struct ProfilePreset {
+    pub name: &'static str,
+    pub docs_dirs: &'static [&'static str],
+    pub code_dirs: &'static [&'static str],
+    pub planning_keywords: &'static [&'static str],
+    pub incident_keywords: &'static [&'static str],
+    pub example_trace: &'static str,
+}
+
+pub fn get_profile_preset(profile: &str) -> ProfilePreset {
+    match profile.trim().to_lowercase().as_str() {
+        "legal" => ProfilePreset {
+            name: "legal",
+            docs_dirs: &["policies", "contracts", "memos"],
+            code_dirs: &[],
+            planning_keywords: &["policy", "template", "agreement", "playbook", "charter"],
+            incident_keywords: &["dispute", "litigation", "breach", "escalation"],
+            example_trace: "| privacy-indemnity | Uncapped consequential liability clause | Counterparty redlined standard enterprise cap at 12 months fees | Accepted mutual 12-month fee cap excluding IP/confidentiality breaches | Q2 2027 annual MSA renewal | [[policies/msa-playbook]] |\n",
+        },
+        "finance" => ProfilePreset {
+            name: "finance",
+            docs_dirs: &["memos", "models", "filings"],
+            code_dirs: &[],
+            planning_keywords: &["thesis", "memo", "allocation", "strategy", "model", "deck"],
+            incident_keywords: &["drawdown", "loss", "default", "writeoff", "postmortem"],
+            example_trace: "| working-capital-buffer | Maintain 12-month cash runway reserve | Seasonal Q3 inventory build required short-term draw | Temporarily lowered buffer to 9 months until Q4 collections | 2027-01-15 Q4 close | [[memos/liquidity-policy]] |\n",
+        },
+        "clinical" => ProfilePreset {
+            name: "clinical",
+            docs_dirs: &["protocols", "trials", "notes"],
+            code_dirs: &[],
+            planning_keywords: &["protocol", "guideline", "sop", "pathway"],
+            incident_keywords: &["adverse", "incident", "deviation", "event"],
+            example_trace: "| triage-protocol | Full specialist panel within 2 hours | Weekend rural staffing constraint | Delegated initial protocol screen to telemedicine desk | Next quarterly morbidity review | [[protocols/triage-sop]] |\n",
+        },
+        "consulting" => ProfilePreset {
+            name: "consulting",
+            docs_dirs: &["strategy", "fieldwork", "deliverables"],
+            code_dirs: &[],
+            planning_keywords: &["strategy", "deck", "sow", "roadmap", "recommendation"],
+            incident_keywords: &["escalation", "blocker", "complaint", "postmortem"],
+            example_trace: "| operating-model | Full ERP unification in Phase 1 | Client ERP freeze during fiscal close | Shipped interim warehouse reconciliation bridge | Post-fiscal close Q2 2027 | [[strategy/phase1-sow]] |\n",
+        },
+        "research" => ProfilePreset {
+            name: "research",
+            docs_dirs: &["hypotheses", "experiments", "papers"],
+            code_dirs: &[],
+            planning_keywords: &["hypothesis", "proposal", "grant", "paper", "agenda"],
+            incident_keywords: &["failed", "null-result", "anomaly", "retraction"],
+            example_trace: "| ablation-baseline | Full 70B evaluation sweep per ablation | Compute quota cap before conference deadline | Ran 7B proxy sweep + 3 full 70B validations | Camera-ready follow-up | [[experiments/ablation-plan]] |\n",
+        },
+        "sales" => ProfilePreset {
+            name: "sales",
+            docs_dirs: &["playbooks", "deals", "pricing"],
+            code_dirs: &[],
+            planning_keywords: &["playbook", "pricing", "icp", "forecast", "pitch"],
+            incident_keywords: &["churn", "escalation", "lost-deal", "discount-exception"],
+            example_trace: "| enterprise-floor | Minimum $50k ACV multi-year floor | Strategic lighthouse logo capped Year-1 budget | Approved $32k Year-1 pilot with auto-step-up clause | Month 9 QBR | [[pricing/enterprise-tiers]] |\n",
+        },
+        _ => ProfilePreset {
+            name: "product",
+            docs_dirs: &["docs"],
+            code_dirs: &["src"],
+            planning_keywords: &["roadmap", "prd", "strategy", "spec", "deck", "resume", "plan"],
+            incident_keywords: &["incident", "bug", "outage", "postmortem"],
+            example_trace: "",
+        },
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
+    pub profile: String,
     pub root_dir: PathBuf,
     pub docs_dirs: Vec<PathBuf>,
     pub code_dirs: Vec<PathBuf>,
@@ -66,6 +147,8 @@ pub struct Config {
     pub qmd_db: Option<PathBuf>,
     pub exclude_dirs: HashSet<String>,
     pub custom_stopwords: HashSet<String>,
+    pub planning_keywords: Vec<String>,
+    pub incident_keywords: Vec<String>,
 }
 
 impl Config {
@@ -120,6 +203,7 @@ impl Config {
         Self::from_toml(
             root_dir,
             TomlConfig {
+                profile: default_profile(),
                 docs_dirs,
                 code_dirs,
                 output_dir: default_output_dir(),
@@ -128,6 +212,8 @@ impl Config {
                 qmd_db: None,
                 exclude_dirs: Vec::new(),
                 stopwords: Vec::new(),
+                planning_keywords: Vec::new(),
+                incident_keywords: Vec::new(),
             },
         )
     }
@@ -200,8 +286,21 @@ impl Config {
         }
 
         let custom_stopwords = tc.stopwords.into_iter().map(|s| s.to_lowercase()).collect();
+        let preset = get_profile_preset(&tc.profile);
+        let profile = preset.name.to_string();
+        let planning_keywords = if tc.planning_keywords.is_empty() {
+            preset.planning_keywords.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            tc.planning_keywords.into_iter().map(|s| s.to_lowercase()).collect()
+        };
+        let incident_keywords = if tc.incident_keywords.is_empty() {
+            preset.incident_keywords.iter().map(|s| (*s).to_string()).collect()
+        } else {
+            tc.incident_keywords.into_iter().map(|s| s.to_lowercase()).collect()
+        };
 
         Config {
+            profile,
             root_dir: root_dir.to_path_buf(),
             docs_dirs,
             code_dirs,
@@ -214,6 +313,8 @@ impl Config {
             qmd_db,
             exclude_dirs,
             custom_stopwords,
+            planning_keywords,
+            incident_keywords,
         }
     }
 
@@ -251,11 +352,23 @@ impl Config {
 
 #[derive(Debug, Serialize)]
 pub struct InitResult {
+    pub profile: String,
     pub created_config: bool,
     pub created_traces: bool,
+    pub created_consumers: bool,
     pub config_path: String,
     pub traces_path: String,
+    pub consumers_path: String,
 }
+
+const STARTER_CONSUMERS_MD: &str = r#"# Inbound External Consumers Registry
+
+> Reverse change-impact index: list external repos, hooks, cron jobs, configs, or client contracts that depend on files inside this repository. Checked automatically by `braingraph check-pr`.
+
+| Consumer | Kind | Target Path / Prefix | Config / Location | Breakage Impact |
+|---|---|---|---|---|
+| Agent Entry | Host Config | `AGENTS.md`, `CLAUDE.md` | Repo root | Cross-agent session bootstrap breaks |
+"#;
 
 const STARTER_TRACES_MD: &str = r#"---
 date: 2026-01-01
@@ -268,7 +381,7 @@ title: Decision Traces — Ideal vs. Real-Life Compromises
 
 # Decision Traces — Contradictions vs. Facts & Ideal vs. Real-Life Compromises
 
-> Architectural intelligence lives in the tension between competing truths and pragmatic constraints.
+> Intelligence lives in the tension between competing truths and pragmatic constraints.
 > Append rows via `braingraph trace add` or the `bg_record_trace` MCP tool.
 
 | Domain | Ideal / Initial Claim | Contradicting Fact / Constraint | Compromise Shipped | Re-eval Trigger | Sources |
@@ -276,13 +389,21 @@ title: Decision Traces — Ideal vs. Real-Life Compromises
 "#;
 
 pub fn cmd_init(root_dir: &Path, force: bool) -> Result<InitResult, String> {
+    cmd_init_with_profile(root_dir, force, "product")
+}
+
+pub fn cmd_init_with_profile(
+    root_dir: &Path,
+    force: bool,
+    profile: &str,
+) -> Result<InitResult, String> {
+    let preset = get_profile_preset(profile);
     let auto = Config::auto_detect(root_dir);
     let toml_path = root_dir.join("braingraph.toml");
     let mut created_config = false;
 
-    if force || !toml_path.exists() {
-        let docs_list: Vec<String> = auto
-            .docs_dirs
+    let docs_list: Vec<String> = if preset.name == "product" {
+        auto.docs_dirs
             .iter()
             .map(|p| {
                 p.strip_prefix(root_dir)
@@ -296,41 +417,103 @@ pub fn cmd_init(root_dir: &Path, force: bool) -> Result<InitResult, String> {
                     })
                     .unwrap_or_else(|_| ".".to_string())
             })
+            .collect()
+    } else {
+        let existing: Vec<String> = preset
+            .docs_dirs
+            .iter()
+            .filter(|d| root_dir.join(d).is_dir())
+            .map(|d| (*d).to_string())
             .collect();
-        let code_list = if auto.code_dir_names.is_empty() {
+        if existing.is_empty() {
+            preset.docs_dirs.iter().map(|d| (*d).to_string()).collect()
+        } else {
+            existing
+        }
+    };
+    let code_list: Vec<String> = if preset.name == "product" {
+        if auto.code_dir_names.is_empty() {
             vec!["src".to_string()]
         } else {
             auto.code_dir_names.clone()
-        };
+        }
+    } else {
+        preset.code_dirs.iter().map(|d| (*d).to_string()).collect()
+    };
+
+    let default_docs_root = docs_list
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "docs".to_string());
+    let traces_rel = if preset.name == "product" {
+        auto.traces_rel.clone()
+    } else if root_dir.join("docs").is_dir() {
+        "docs/decision-traces.md".to_string()
+    } else {
+        format!("{}/decision-traces.md", default_docs_root)
+    };
+    let traces_file = root_dir.join(&traces_rel);
+
+    if force || !toml_path.exists() {
+        let pkw: Vec<String> = preset
+            .planning_keywords
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+        let ikw: Vec<String> = preset
+            .incident_keywords
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
         let toml_body = format!(
-            "# BrainGraph Configuration (auto-detected)\n\
+            "# BrainGraph Configuration (profile = \"{prof}\")\n\
+             profile = \"{prof}\"\n\
              docs_dirs = {docs:?}\n\
              code_dirs = {code:?}\n\
              output_dir = \"{out}\"\n\
              traces_file = \"{traces}\"\n\
+             planning_keywords = {pkw:?}\n\
+             incident_keywords = {ikw:?}\n\
              # memory_dir = \".claude/memory\"   # optional: enforce L1 <= 40L / 3KB budget\n\
              # qmd_db = \"~/.cache/qmd/index.sqlite\"  # optional: sqlite-vec semantic kNN enrichment\n\
              exclude_dirs = []\n\
              stopwords = []\n",
+            prof = preset.name,
             docs = docs_list,
             code = code_list,
             out = auto.output_rel,
-            traces = auto.traces_rel,
+            traces = traces_rel,
+            pkw = pkw,
+            ikw = ikw,
         );
         atomic_write(&toml_path, &toml_body).map_err(|e| e.to_string())?;
         created_config = true;
     }
 
     let mut created_traces = false;
-    if force || !auto.traces_file.exists() {
-        atomic_write(&auto.traces_file, STARTER_TRACES_MD).map_err(|e| e.to_string())?;
+    if force || !traces_file.exists() {
+        let body = format!("{}{}", STARTER_TRACES_MD, preset.example_trace);
+        atomic_write(&traces_file, &body).map_err(|e| e.to_string())?;
         created_traces = true;
     }
 
+    let consumers_file = traces_file
+        .parent()
+        .unwrap_or(root_dir)
+        .join("external-consumers.md");
+    let mut created_consumers = false;
+    if force || !consumers_file.exists() {
+        atomic_write(&consumers_file, STARTER_CONSUMERS_MD).map_err(|e| e.to_string())?;
+        created_consumers = true;
+    }
+
     Ok(InitResult {
+        profile: preset.name.to_string(),
         created_config,
         created_traces,
+        created_consumers,
         config_path: toml_path.display().to_string(),
-        traces_path: auto.traces_file.display().to_string(),
+        traces_path: traces_file.display().to_string(),
+        consumers_path: consumers_file.display().to_string(),
     })
 }

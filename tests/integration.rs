@@ -1,5 +1,5 @@
 use braingraph::audit::cmd_audit;
-use braingraph::config::{cmd_init, Config};
+use braingraph::config::{cmd_init, cmd_init_with_profile, Config};
 use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
 use braingraph::hypergraph::{extract_git_co_change_edges, extract_git_ticket_edges};
@@ -8,7 +8,7 @@ use braingraph::mcp::handle_jsonrpc_value;
 use braingraph::memory_ops::{cmd_forget, cmd_remember};
 use braingraph::ppr::{apply_lateral_inhibition, GraphFileEdge, GraphFileNode};
 use braingraph::run_refresh;
-use braingraph::scanner::compute_decay_score;
+use braingraph::scanner::{compute_decay_score, compute_decay_score_with_loops, count_open_loops};
 use braingraph::search::{cmd_recall, fts_bm25_search};
 use braingraph::setup::cmd_setup;
 use braingraph::tickets::{
@@ -76,7 +76,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     let cfg = Config::load(root).unwrap();
     let today = NaiveDate::from_ymd_opt(2026, 6, 1).unwrap();
     let ref_res = run_refresh(&cfg, false, true, today).unwrap();
-    assert_eq!(ref_res.build_graph.doc_nodes, 5);
+    assert_eq!(ref_res.build_graph.doc_nodes, 6);
     assert_eq!(ref_res.build_graph.code_nodes, 2);
     assert_eq!(ref_res.build_graph.imports_edges, 1);
     assert_eq!(ref_res.build_graph.references_code_edges, 1);
@@ -172,7 +172,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
     let lint = run_lint(&cfg);
     assert_eq!(lint.total_findings(), 0);
     let audit = cmd_audit(&cfg, today, false, None);
-    assert_eq!(audit.doc_nodes, 5);
+    assert_eq!(audit.doc_nodes, 6);
 
     // Embedded stdio MCP JSON-RPC protocol verification
     let init_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})).unwrap();
@@ -188,7 +188,7 @@ fn test_init_refresh_search_ppr_contradictions_traces_lint_and_mcp() {
 
     let health_rpc = handle_jsonrpc_value(&cfg, &json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "bg_health", "arguments": {}}})).unwrap();
     let txt = health_rpc["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(txt.contains("\"doc_nodes\": 5"));
+    assert!(txt.contains("\"doc_nodes\": 6"));
 }
 
 #[test]
@@ -356,6 +356,8 @@ fn test_v03_topology_and_day1_ergonomics() {
         category: "specs".to_string(),
         lang: None,
         status: "active".to_string(),
+        universe: "live".to_string(),
+        open_loops: 0,
         date: String::new(),
         decay_score: 80.0,
         title: p.to_string(),
@@ -820,4 +822,162 @@ fn copy_dir_all(src: &Path, dst: &Path) {
             fs::copy(&p, &target).unwrap();
         }
     }
+}
+
+#[test]
+fn test_v06_behavioral_psychology_primitives() {
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+    fs::create_dir_all(root.join("docs/alpha")).unwrap();
+    fs::create_dir_all(root.join("docs/zombie")).unwrap();
+    fs::create_dir_all(root.join("src")).unwrap();
+
+    fs::write(root.join("src/pay.rs"), "pub fn process_billing() {}\n").unwrap();
+
+    // 1. Zeigarnik Effect: open loops boost decay score on live active doc
+    let loops = count_open_loops(
+        "# Alpha Spec\n\n- [ ] Finalize SLA\n- [ ] Confirm pricing TBD\nPending sign-off on webhook retries.\n",
+        "open-decision",
+    );
+    assert!(loops >= 4);
+    let d_old = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap();
+    let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    let base = compute_decay_score("specs", "active", d_old, 0, true, true, today, 0);
+    let boosted =
+        compute_decay_score_with_loops("specs", "open-decision", "live", loops, d_old, 0, true, true, today, 0);
+    assert!(boosted > base);
+
+    // 2. Universe ghost/leftover excluded from Sheaf drift + contradictions
+    fs::write(
+        root.join("docs/alpha/live-billing.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\nuniverse: live\ntags: [alpha]\n---\n# Live Billing Spec\n\nTarget billing floor is $50 monthly.\nCalls `process_billing()` in `src/pay.rs`.\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/alpha/ghost-billing.md"),
+        "---\ndate: 2026-12-01\ncategory: specs\nstatus: active\nuniverse: ghost\ntags: [alpha]\n---\n# Ghost Billing Wishlist\n\nTarget billing floor is $99 monthly.\nCalls `unbuilt_future_billing()` in `src/pay.rs`.\n",
+    )
+    .unwrap();
+
+    // 3. Anti-Confirmation-Bias Steelman: retired prior bet in same domain + decision traces
+    fs::write(
+        root.join("docs/alpha/killed-billing-bet.md"),
+        "---\ndate: 2026-06-01\ncategory: specs\nstatus: retired\ntags: [alpha]\n---\n# Killed Usage Billing Experiment\n\nBilling overage experiment was retired after enterprise churn.\n",
+    )
+    .unwrap();
+
+    // 4. Prospective Memory: expired date trigger in decision-traces.md + external-consumers.md
+    fs::write(
+        root.join("docs/decision-traces.md"),
+        "---\ndate: 2026-06-01\ncategory: meta\nstatus: active\n---\n# Decision Traces\n\n| Domain | Ideal / Initial Claim | Contradicting Fact / Constraint | Compromise Shipped | Re-eval Trigger | Sources |\n|---|---|---|---|---|---|\n| billing | Event-sourced ledger | Deadline constraint | Direct SQLite write in `src/pay.rs` | 2026-10-01 (`src/pay.rs`) | [[live-billing]] |\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("docs/external-consumers.md"),
+        "| Consumer | Kind | Target Path / Prefix | Config / Location | Breakage Impact |\n|---|---|---|---|---|\n| Checkout Service | Microservice | `src/pay.rs` | `checkout/Cargo.toml` | Breaks billing contract |\n",
+    )
+    .unwrap();
+
+    // 5. Availability Bias Parroting: 1 incident linked from >= 3 planning docs
+    fs::write(
+        root.join("docs/alpha/bug-outage-404.md"),
+        "---\ndate: 2026-11-01\ncategory: notes\nstatus: active\ntags: [incident]\n---\n# Checkout 404 Incident\n\nBrief transient 404 spike.\n",
+    )
+    .unwrap();
+    for i in 1..=3 {
+        fs::write(
+            root.join(format!("docs/alpha/roadmap-q{}.md", i)),
+            format!(
+                "---\ndate: 2026-11-10\ncategory: specs\nstatus: active\n---\n# Roadmap Q{} Plan\n\nMentions [[bug-outage-404]] as headline risk.\n",
+                i
+            ),
+        )
+        .unwrap();
+    }
+
+    // 6. Sunk-Cost Zombie: 4 old active docs in domain `zombie` with 0 code refs / 0 tickets
+    for i in 1..=4 {
+        fs::write(
+            root.join(format!("docs/zombie/spec-{}.md", i)),
+            format!(
+                "---\ndate: 2026-09-01\ncategory: specs\nstatus: active\n---\n# Zombie Spec {}\n\nUnshipped scope draft {}.\n",
+                i, i
+            ),
+        )
+        .unwrap();
+    }
+
+    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "init"]).output();
+    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "config", "user.name", "Test"]).output();
+    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "config", "user.email", "t@example.com"]).output();
+    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "add", "docs/alpha/live-billing.md"]).output();
+    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "commit", "-m", "init"]).output();
+
+    let cfg = Config::load(root).unwrap();
+    let ref_res = run_refresh(&cfg, false, true, today).unwrap();
+    // Ghost conflict suppressed; only fired prospective trigger (`2026-10-01`) should be open!
+    assert_eq!(ref_res.open_gaps, 1);
+
+    let diag = cmd_diagnose(&cfg, None, false, false).unwrap();
+    assert_eq!(diag.gaps[0].kind, "prospective_trigger_fired");
+
+    // Steelman Recall returns killed-billing-bet or trace tradeoff
+    let rec = cmd_recall(&cfg, "live billing spec floor", 5, false, false, false).unwrap();
+    assert!(!rec.counter_evidence.is_empty());
+
+    // Audit surfaces Availability Bias Parroting AND Sunk-Cost Zombie
+    let aud = cmd_audit(&cfg, today, false, None);
+    assert_eq!(aud.availability_parroting.len(), 1);
+    assert_eq!(aud.availability_parroting[0].cited_in.len(), 3);
+    assert!(aud.sunk_cost_zombies.iter().any(|z| z.domain == "zombie"));
+
+    // Untracked change to src/pay.rs hits both external consumer AND prospective file trigger
+    let pr = cmd_check_pr(&cfg, "main").unwrap();
+    assert_eq!(pr.affected_external_consumers.len(), 1);
+    assert_eq!(pr.affected_external_consumers[0].consumer, "Checkout Service");
+    assert!(pr
+        .affected_open_gaps
+        .iter()
+        .any(|g| g.kind == "prospective_trigger_fired"));
+}
+
+#[test]
+fn test_v06_profession_profiles_init_and_parroting() {
+    let td = TempDir::new().unwrap();
+    let root = td.path();
+
+    fs::create_dir_all(root.join("policies")).unwrap();
+    fs::create_dir_all(root.join("memos")).unwrap();
+
+    let init = cmd_init_with_profile(root, false, "legal").unwrap();
+    assert_eq!(init.profile, "legal");
+    assert!(init.created_config);
+    assert!(init.created_traces);
+    assert!(init.created_consumers);
+
+    fs::write(
+        root.join("memos/dispute-vendor-x.md"),
+        "---\ndate: 2026-11-01\ncategory: memos\nstatus: active\n---\n# Vendor X Breach Dispute\n\nSingle vendor indemnity dispute.\n",
+    )
+    .unwrap();
+    for i in 1..=3 {
+        fs::write(
+            root.join(format!("policies/policy-standard-{}.md", i)),
+            format!(
+                "---\ndate: 2026-11-15\ncategory: policies\nstatus: active\n---\n# Standard Policy {}\n\nOver-indexes on [[dispute-vendor-x]].\n",
+                i
+            ),
+        )
+        .unwrap();
+    }
+
+    let cfg = Config::load(root).unwrap();
+    assert_eq!(cfg.profile, "legal");
+    assert!(cfg.code_dirs.is_empty());
+
+    let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+    run_refresh(&cfg, true, true, today).unwrap();
+    let aud = cmd_audit(&cfg, today, false, None);
+    assert_eq!(aud.profile, "legal");
+    assert_eq!(aud.availability_parroting.len(), 1);
 }

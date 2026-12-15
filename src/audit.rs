@@ -51,8 +51,24 @@ pub struct NonMdBloat {
 }
 
 #[derive(Debug, Serialize)]
+pub struct ParrotingAlert {
+    pub incident_path: String,
+    pub title: String,
+    pub cited_in: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ZombieProjectAlert {
+    pub domain: String,
+    pub active_docs: usize,
+    pub linked_code: usize,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
 pub struct AuditResult {
     pub date: String,
+    pub profile: String,
     pub doc_nodes: usize,
     pub code_nodes: usize,
     pub communities: usize,
@@ -65,6 +81,10 @@ pub struct AuditResult {
     pub duplicate_groups_count: usize,
     pub duplicate_groups_sample: Vec<Vec<String>>,
     pub l1_memory_violations: Vec<L1Violation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub availability_parroting: Vec<ParrotingAlert>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sunk_cost_zombies: Vec<ZombieProjectAlert>,
     pub non_md_bloat: NonMdBloat,
 }
 
@@ -210,6 +230,129 @@ pub fn cmd_audit(
     let dup_groups: Vec<Vec<String>> = stem_groups.into_values().filter(|v| v.len() > 1).collect();
 
     let l1_findings = check_l1_memory(cfg.memory_dir.as_deref());
+
+    // 1. Availability-Bias / Parroting Detector: incident/bug note cited across >= 3 forward-planning docs
+    let mut node_map: HashMap<&str, &crate::scanner::DocNode> = HashMap::new();
+    for n in nodes {
+        node_map.insert(n.rel_path.as_str(), n);
+    }
+    let matches_kw = |hay: &str, kws: &[String]| kws.iter().any(|k| hay.contains(k.as_str()));
+    let mut incident_citers: HashMap<&str, Vec<String>> = HashMap::new();
+    for n in nodes {
+        if matches!(
+            n.universe.as_str(),
+            "ghost" | "leftover"
+        ) || matches!(
+            n.status.as_str(),
+            "superseded" | "archived" | "retired" | "deprecated"
+        ) {
+            continue;
+        }
+        let hay_src = format!("{} {} {}", n.rel_path, n.title, n.tags).to_lowercase();
+        if !matches_kw(&hay_src, &cfg.planning_keywords) {
+            continue;
+        }
+        for tgt in &n.outbound_resolved {
+            if let Some(tn) = node_map.get(tgt.as_str()) {
+                let hay_tgt = format!("{} {} {}", tn.rel_path, tn.title, tn.tags).to_lowercase();
+                if matches_kw(&hay_tgt, &cfg.incident_keywords) {
+                    let list = incident_citers.entry(tn.rel_path.as_str()).or_default();
+                    if !list.contains(&n.rel_path) {
+                        list.push(n.rel_path.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut availability_parroting: Vec<ParrotingAlert> = incident_citers
+        .into_iter()
+        .filter(|(_, citers)| citers.len() >= 3)
+        .map(|(inc_path, mut citers)| {
+            citers.sort();
+            ParrotingAlert {
+                incident_path: inc_path.to_string(),
+                title: node_map
+                    .get(inc_path)
+                    .map(|n| n.title.clone())
+                    .unwrap_or_default(),
+                cited_in: citers,
+            }
+        })
+        .collect();
+    availability_parroting.sort_by(|a, b| b.cited_in.len().cmp(&a.cited_in.len()));
+
+    // 2. Sunk-Cost Zombie Detector: live domains accumulating >= 4 active planning docs with zero execution links
+    let mut dom_docs: HashMap<&str, Vec<&crate::scanner::DocNode>> = HashMap::new();
+    for n in nodes {
+        if n.universe != "live"
+            || n.category == "archives"
+            || n.category == "tickets"
+            || matches!(
+                n.status.as_str(),
+                "superseded" | "archived" | "retired" | "deprecated"
+            )
+            || !is_actionable_orphan_candidate(n)
+        {
+            continue;
+        }
+        let dom = n.domain.trim();
+        if dom.is_empty() || dom.eq_ignore_ascii_case("general") || dom.eq_ignore_ascii_case("meta") {
+            continue;
+        }
+        dom_docs.entry(dom).or_default().push(n);
+    }
+    let has_code_dirs = !cfg.code_dirs.is_empty();
+    let ticket_paths: std::collections::HashSet<&str> = nodes
+        .iter()
+        .filter(|n| n.category == "tickets")
+        .map(|n| n.rel_path.as_str())
+        .collect();
+    let mut sunk_cost_zombies: Vec<ZombieProjectAlert> = Vec::new();
+    for (dom, dnodes) in dom_docs {
+        if dnodes.len() < 4 {
+            continue;
+        }
+        let code_links: usize = dnodes.iter().map(|n| n.code_refs.len()).sum();
+        let ticket_links: usize = dnodes
+            .iter()
+            .filter(|n| {
+                n.outbound_resolved
+                    .iter()
+                    .any(|t| ticket_paths.contains(t.as_str()))
+            })
+            .count();
+        let oldest = dnodes.iter().map(|n| n.date).min().unwrap_or(today);
+        let age_span = (today - oldest).num_days();
+        if has_code_dirs && code_links == 0 && ticket_links == 0 && age_span >= 30 {
+            sunk_cost_zombies.push(ZombieProjectAlert {
+                domain: dom.to_string(),
+                active_docs: dnodes.len(),
+                linked_code: 0,
+                reason: format!(
+                    "{} active docs over {}d with 0 code refs and 0 linked tickets — consider parking (`universe: leftover`) or killing",
+                    dnodes.len(),
+                    age_span
+                ),
+            });
+        } else if !has_code_dirs && age_span >= 60 {
+            let cross_links: usize = dnodes.iter().map(|n| n.outbound_resolved.len()).sum();
+            if cross_links == 0 {
+                sunk_cost_zombies.push(ZombieProjectAlert {
+                    domain: dom.to_string(),
+                    active_docs: dnodes.len(),
+                    linked_code: 0,
+                    reason: format!(
+                        "{} active docs over {}d in '{}' profile with 0 execution/outcome cross-links — consider `universe: leftover`",
+                        dnodes.len(),
+                        age_span,
+                        cfg.profile
+                    ),
+                });
+            }
+        }
+    }
+    sunk_cost_zombies.sort_by(|a, b| b.active_docs.cmp(&a.active_docs));
+
     let non_md = if include_binaries {
         scan_non_md_bloat(cfg)
     } else {
@@ -247,6 +390,7 @@ pub fn cmd_audit(
 
     AuditResult {
         date: today.format("%Y-%m-%d").to_string(),
+        profile: cfg.profile.clone(),
         doc_nodes: nodes.len(),
         code_nodes,
         communities,
@@ -259,6 +403,8 @@ pub fn cmd_audit(
         duplicate_groups_count: dup_cnt,
         duplicate_groups_sample: dup_sample,
         l1_memory_violations: l1_findings,
+        availability_parroting,
+        sunk_cost_zombies,
         non_md_bloat: non_md,
     }
 }

@@ -1,5 +1,5 @@
 use braingraph::audit::cmd_audit;
-use braingraph::config::{cmd_init, Config};
+use braingraph::config::{cmd_init_with_profile, Config};
 use braingraph::diagnose::{cmd_check_pr, cmd_diagnose};
 use braingraph::eval::cmd_eval;
 use braingraph::lint::run_lint;
@@ -37,10 +37,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Initialize braingraph.toml and starter decision-traces.md in the target repo
+    /// Initialize braingraph.toml, starter decision-traces.md, and external-consumers.md
     Init {
         #[arg(long)]
         force: bool,
+        /// Domain profile: product | legal | finance | clinical | consulting | research | sales
+        #[arg(long, default_value = "product")]
+        profile: String,
     },
     /// Scan docs + code, update FTS5 search index, compile graph.json, contradictions, capsules, and graph.html
     Refresh {
@@ -323,8 +326,8 @@ fn main() {
         .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let today = Local::now().date_naive();
 
-    if let Command::Init { force } = &cli.cmd {
-        let res = cmd_init(&root, *force).unwrap_or_else(|e| die(e));
+    if let Command::Init { force, profile } = &cli.cmd {
+        let res = cmd_init_with_profile(&root, *force, profile).unwrap_or_else(|e| die(e));
         println!("{}", serde_json::to_string_pretty(&res).unwrap());
         return;
     }
@@ -431,6 +434,12 @@ fn main() {
                     println!("Decision traces:");
                     for t in &res.decision_traces {
                         println!("  {}", t);
+                    }
+                }
+                if !res.counter_evidence.is_empty() {
+                    println!("Counter-Evidence (Anti-Confirmation-Bias):");
+                    for ce in &res.counter_evidence {
+                        println!("  - [{}] {} ({}) — {}", ce.kind, ce.title, ce.path, ce.reason);
                     }
                 }
             }
@@ -590,18 +599,34 @@ fn main() {
             if json {
                 println!("{}", serde_json::to_string_pretty(&res).unwrap());
             } else {
-                println!("=== BrainGraph Audit ({}) ===", res.date);
+                println!(
+                    "=== BrainGraph Audit ({}, profile={}) ===",
+                    res.date, res.profile
+                );
                 println!(
                     "Docs: {} | Code: {} | Communities: {} | Edges: {}",
                     res.doc_nodes, res.code_nodes, res.communities, res.total_edges
                 );
                 println!(
-                    "Orphans: {} | Stale (<25): {} | Duplicate stems: {} | L1 violations: {}",
+                    "Orphans: {} | Stale (<25): {} | Duplicate stems: {} | L1 violations: {} | Parroting: {} | Zombie domains: {}",
                     res.orphan_count,
                     res.stale_candidates_count,
                     res.duplicate_groups_count,
-                    res.l1_memory_violations.len()
+                    res.l1_memory_violations.len(),
+                    res.availability_parroting.len(),
+                    res.sunk_cost_zombies.len()
                 );
+                for p in &res.availability_parroting {
+                    println!(
+                        "  [Availability Bias] `{}` cited in {} planning docs: {}",
+                        p.incident_path,
+                        p.cited_in.len(),
+                        p.cited_in.join(", ")
+                    );
+                }
+                for z in &res.sunk_cost_zombies {
+                    println!("  [Sunk-Cost Zombie] {} — {}", z.domain, z.reason);
+                }
             }
         }
         Command::RenderHtml { out } => {
@@ -787,15 +812,22 @@ fn main() {
                 println!("{}", serde_json::to_string_pretty(&rep).unwrap());
             } else {
                 println!(
-                    "=== check-pr (base={}, changed={}, open_gaps={}, high={}, passed={}) ===",
+                    "=== check-pr (base={}, changed={}, open_gaps={}, external_consumers={}, high={}, passed={}) ===",
                     rep.base,
                     rep.changed_files.len(),
                     rep.affected_open_gaps.len(),
+                    rep.affected_external_consumers.len(),
                     rep.high_count,
                     rep.passed
                 );
                 for g in &rep.affected_open_gaps {
                     println!("- [{} | {}] {} | Fix: {}", g.severity, g.kind, g.gap, g.fix);
+                }
+                for ec in &rep.affected_external_consumers {
+                    println!(
+                        "- [EXTERNAL | {}] {} ({}) <- `{}` | Impact: {}",
+                        ec.kind, ec.consumer, ec.location, ec.target_prefix, ec.impact
+                    );
                 }
             }
             if fail_on_high && !rep.passed {

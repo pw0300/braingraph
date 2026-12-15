@@ -163,6 +163,7 @@ pub fn detect_h1_doc_code_holes(
                     n.status.to_lowercase().as_str(),
                     "superseded" | "retired" | "deprecated"
                 )
+                && !matches!(n.universe.to_lowercase().as_str(), "ghost" | "leftover")
                 && n.category != "archives"
         })
         .map(|n| n.path.as_str())

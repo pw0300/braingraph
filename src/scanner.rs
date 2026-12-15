@@ -115,6 +115,8 @@ pub struct DocNode {
     pub date: NaiveDate,
     pub last_verified: Option<NaiveDate>,
     pub status: String,
+    pub universe: String,
+    pub open_loops: usize,
     pub superseded_by: String,
     pub tags: String,
     pub size_bytes: u64,
@@ -696,10 +698,59 @@ pub fn title_tokens(title: &str, extra_stopwords: &HashSet<String>) -> HashSet<S
         .collect()
 }
 
+pub fn count_open_loops(text: &str, status: &str) -> usize {
+    let clean = strip_code_spans(text);
+    let mut cnt = 0usize;
+    for line in clean.lines() {
+        let t = line.trim();
+        let low = t.to_lowercase();
+        if t.starts_with("- [ ]") || t.starts_with("* [ ]") {
+            cnt += 1;
+        }
+        if low.contains("pending sign-off")
+            || low.contains("needs_decision")
+            || low.split(|c: char| !c.is_alphanumeric()).any(|w| w == "tbd")
+        {
+            cnt += 1;
+        }
+    }
+    if status.eq_ignore_ascii_case("open-decision") {
+        cnt += 1;
+    }
+    cnt
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn compute_decay_score(
     category: &str,
     status: &str,
+    effective_date: NaiveDate,
+    inbound_count: usize,
+    has_frontmatter: bool,
+    has_links_or_tags: bool,
+    today: NaiveDate,
+    access_count: usize,
+) -> f64 {
+    compute_decay_score_with_loops(
+        category,
+        status,
+        "live",
+        0,
+        effective_date,
+        inbound_count,
+        has_frontmatter,
+        has_links_or_tags,
+        today,
+        access_count,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compute_decay_score_with_loops(
+    category: &str,
+    status: &str,
+    universe: &str,
+    open_loops: usize,
     effective_date: NaiveDate,
     inbound_count: usize,
     has_frontmatter: bool,
@@ -716,6 +767,10 @@ pub fn compute_decay_score(
     }
     let centrality = (inbound_count as f64 * 6.0).min(30.0);
     let usage = (((1 + access_count) as f64).ln() * 5.0).min(15.0);
+    let closed_state = matches!(
+        status,
+        "superseded" | "retired" | "deprecated" | "archived"
+    );
     let tier = if matches!(status, "superseded" | "retired" | "deprecated") {
         0.0
     } else {
@@ -723,7 +778,13 @@ pub fn compute_decay_score(
     };
     let hygiene =
         if has_frontmatter { 5.0 } else { 0.0 } + if has_links_or_tags { 5.0 } else { 0.0 };
-    let total = (recency + centrality + usage + tier + hygiene).min(100.0);
+    // Zeigarnik Effect: unresolved open-loop commitments in active live docs resist forgetting decay
+    let zeigarnik_boost = if universe == "live" && !closed_state && open_loops > 0 {
+        ((open_loops as f64) * 3.0).min(12.0)
+    } else {
+        0.0
+    };
+    let total = (recency + centrality + usage + tier + hygiene + zeigarnik_boost).min(100.0);
     (total * 10.0).round() / 10.0
 }
 
@@ -745,7 +806,8 @@ pub fn open_db_with_fts(cache_path: &Path) -> Option<Connection> {
     let _ = conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA synchronous=NORMAL;
-         CREATE TABLE IF NOT EXISTS files_v1 (
+         DROP TABLE IF EXISTS files_v1;
+         CREATE TABLE IF NOT EXISTS files_v2 (
             rel_path TEXT PRIMARY KEY,
             mtime_ns INTEGER NOT NULL,
             size_bytes INTEGER NOT NULL,
@@ -755,6 +817,8 @@ pub fn open_db_with_fts(cache_path: &Path) -> Option<Connection> {
             category TEXT NOT NULL,
             domain TEXT NOT NULL,
             status TEXT NOT NULL,
+            universe TEXT NOT NULL,
+            open_loops INTEGER NOT NULL,
             superseded_by TEXT NOT NULL,
             tags TEXT NOT NULL,
             has_frontmatter INTEGER NOT NULL,
@@ -785,6 +849,8 @@ struct CachedFileRow {
     category: String,
     domain: String,
     status: String,
+    universe: String,
+    open_loops: usize,
     superseded_by: String,
     tags: String,
     has_frontmatter: bool,
@@ -798,16 +864,16 @@ fn load_cached_rows(conn: &Connection) -> HashMap<String, CachedFileRow> {
     let mut map = HashMap::new();
     let Ok(mut stmt) = conn.prepare(
         "SELECT rel_path, mtime_ns, size_bytes, title, date_iso, last_verified_iso,
-                category, domain, status, superseded_by, tags, has_frontmatter,
+                category, domain, status, universe, open_loops, superseded_by, tags, has_frontmatter,
                 outbound_raw_json, typed_claims_json, code_refs_json, fts_body
-         FROM files_v1",
+         FROM files_v2",
     ) else {
         return map;
     };
     let Ok(rows) = stmt.query_map([], |r| {
-        let out_json: String = r.get(12)?;
-        let claims_json: String = r.get(13)?;
-        let code_json: String = r.get(14)?;
+        let out_json: String = r.get(14)?;
+        let claims_json: String = r.get(15)?;
+        let code_json: String = r.get(16)?;
         Ok(CachedFileRow {
             rel_path: r.get(0)?,
             mtime_ns: r.get(1)?,
@@ -818,13 +884,15 @@ fn load_cached_rows(conn: &Connection) -> HashMap<String, CachedFileRow> {
             category: r.get(6)?,
             domain: r.get(7)?,
             status: r.get(8)?,
-            superseded_by: r.get(9)?,
-            tags: r.get(10)?,
-            has_frontmatter: r.get::<_, i64>(11)? != 0,
+            universe: r.get(9)?,
+            open_loops: r.get::<_, i64>(10)?.max(0) as usize,
+            superseded_by: r.get(11)?,
+            tags: r.get(12)?,
+            has_frontmatter: r.get::<_, i64>(13)? != 0,
             outbound_raw: serde_json::from_str(&out_json).unwrap_or_default(),
             claims: serde_json::from_str(&claims_json).unwrap_or_default(),
             code_refs: serde_json::from_str(&code_json).unwrap_or_default(),
-            fts_body: r.get(15)?,
+            fts_body: r.get(17)?,
         })
     }) else {
         return map;
@@ -882,6 +950,8 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                             date,
                             last_verified,
                             status: c.status.clone(),
+                            universe: c.universe.clone(),
+                            open_loops: c.open_loops,
                             superseded_by: c.superseded_by.clone(),
                             tags: c.tags.clone(),
                             size_bytes,
@@ -937,6 +1007,12 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                         "active".to_string()
                     }
                 });
+            let universe = fm
+                .get("universe")
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| matches!(s.as_str(), "live" | "leftover" | "ghost"))
+                .unwrap_or_else(|| "live".to_string());
+            let open_loops = count_open_loops(&text, &status);
             let superseded_by = fm.get("superseded_by").cloned().unwrap_or_default();
             let tags = fm.get("tags").cloned().unwrap_or_default();
             let has_frontmatter = !fm.is_empty();
@@ -955,6 +1031,8 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                 date: parsed_date,
                 last_verified,
                 status: status.clone(),
+                universe: universe.clone(),
+                open_loops,
                 superseded_by: superseded_by.clone(),
                 tags: tags.clone(),
                 size_bytes,
@@ -978,6 +1056,8 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                 category,
                 domain,
                 status,
+                universe,
+                open_loops,
                 superseded_by,
                 tags,
                 has_frontmatter,
@@ -1018,11 +1098,11 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
         if !upserts.is_empty() || !deleted.is_empty() {
             if let Ok(tx) = conn.transaction() {
                 if let Ok(mut stmt) = tx.prepare(
-                    "INSERT INTO files_v1 (
+                    "INSERT INTO files_v2 (
                         rel_path, mtime_ns, size_bytes, title, date_iso, last_verified_iso,
-                        category, domain, status, superseded_by, tags, has_frontmatter,
+                        category, domain, status, universe, open_loops, superseded_by, tags, has_frontmatter,
                         outbound_raw_json, typed_claims_json, code_refs_json, fts_body
-                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
                      ON CONFLICT(rel_path) DO UPDATE SET
                         mtime_ns=excluded.mtime_ns,
                         size_bytes=excluded.size_bytes,
@@ -1032,6 +1112,8 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                         category=excluded.category,
                         domain=excluded.domain,
                         status=excluded.status,
+                        universe=excluded.universe,
+                        open_loops=excluded.open_loops,
                         superseded_by=excluded.superseded_by,
                         tags=excluded.tags,
                         has_frontmatter=excluded.has_frontmatter,
@@ -1054,6 +1136,8 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                             u.category,
                             u.domain,
                             u.status,
+                            u.universe,
+                            u.open_loops as i64,
                             u.superseded_by,
                             u.tags,
                             if u.has_frontmatter { 1i64 } else { 0i64 },
@@ -1065,7 +1149,7 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
                     }
                 }
                 if !deleted.is_empty() {
-                    if let Ok(mut del_stmt) = tx.prepare("DELETE FROM files_v1 WHERE rel_path=?1") {
+                    if let Ok(mut del_stmt) = tx.prepare("DELETE FROM files_v2 WHERE rel_path=?1") {
                         for d in &deleted {
                             let _ = del_stmt.execute(params![d]);
                         }
@@ -1159,9 +1243,11 @@ pub fn scan_docs(cfg: &Config, today: NaiveDate, populate_fts: bool) -> ScanOutp
             .get(&node.rel_path)
             .map(|h| h.count)
             .unwrap_or(0);
-        node.decay_score = compute_decay_score(
+        node.decay_score = compute_decay_score_with_loops(
             &node.category,
             &node.status,
+            &node.universe,
+            node.open_loops,
             eff_date,
             node.inbound_count,
             node.has_frontmatter,
