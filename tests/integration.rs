@@ -843,8 +843,18 @@ fn test_v06_behavioral_psychology_primitives() {
     let d_old = NaiveDate::from_ymd_opt(2026, 8, 1).unwrap();
     let today = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
     let base = compute_decay_score("specs", "active", d_old, 0, true, true, today, 0);
-    let boosted =
-        compute_decay_score_with_loops("specs", "open-decision", "live", loops, d_old, 0, true, true, today, 0);
+    let boosted = compute_decay_score_with_loops(
+        "specs",
+        "open-decision",
+        "live",
+        loops,
+        d_old,
+        0,
+        true,
+        true,
+        today,
+        0,
+    );
     assert!(boosted > base);
 
     // 2. Universe ghost/leftover excluded from Sheaf drift + contradictions
@@ -907,11 +917,32 @@ fn test_v06_behavioral_psychology_primitives() {
         .unwrap();
     }
 
-    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "init"]).output();
-    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "config", "user.name", "Test"]).output();
-    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "config", "user.email", "t@example.com"]).output();
-    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "add", "docs/alpha/live-billing.md"]).output();
-    let _ = std::process::Command::new("git").args(["-C", &root.to_string_lossy(), "commit", "-m", "init"]).output();
+    let _ = std::process::Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "init"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "config", "user.name", "Test"])
+        .output();
+    let _ = std::process::Command::new("git")
+        .args([
+            "-C",
+            &root.to_string_lossy(),
+            "config",
+            "user.email",
+            "t@example.com",
+        ])
+        .output();
+    let _ = std::process::Command::new("git")
+        .args([
+            "-C",
+            &root.to_string_lossy(),
+            "add",
+            "docs/alpha/live-billing.md",
+        ])
+        .output();
+    let _ = std::process::Command::new("git")
+        .args(["-C", &root.to_string_lossy(), "commit", "-m", "init"])
+        .output();
 
     let cfg = Config::load(root).unwrap();
     let ref_res = run_refresh(&cfg, false, true, today).unwrap();
@@ -934,7 +965,10 @@ fn test_v06_behavioral_psychology_primitives() {
     // Untracked change to src/pay.rs hits both external consumer AND prospective file trigger
     let pr = cmd_check_pr(&cfg, "main").unwrap();
     assert_eq!(pr.affected_external_consumers.len(), 1);
-    assert_eq!(pr.affected_external_consumers[0].consumer, "Checkout Service");
+    assert_eq!(
+        pr.affected_external_consumers[0].consumer,
+        "Checkout Service"
+    );
     assert!(pr
         .affected_open_gaps
         .iter()

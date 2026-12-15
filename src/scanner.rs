@@ -709,7 +709,9 @@ pub fn count_open_loops(text: &str, status: &str) -> usize {
         }
         if low.contains("pending sign-off")
             || low.contains("needs_decision")
-            || low.split(|c: char| !c.is_alphanumeric()).any(|w| w == "tbd")
+            || low
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == "tbd")
         {
             cnt += 1;
         }
@@ -767,10 +769,7 @@ pub fn compute_decay_score_with_loops(
     }
     let centrality = (inbound_count as f64 * 6.0).min(30.0);
     let usage = (((1 + access_count) as f64).ln() * 5.0).min(15.0);
-    let closed_state = matches!(
-        status,
-        "superseded" | "retired" | "deprecated" | "archived"
-    );
+    let closed_state = matches!(status, "superseded" | "retired" | "deprecated" | "archived");
     let tier = if matches!(status, "superseded" | "retired" | "deprecated") {
         0.0
     } else {

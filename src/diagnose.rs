@@ -398,8 +398,7 @@ pub fn cmd_diagnose(
 
 static ISO_DATE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\b(\d{4})-(\d{2})(?:-(\d{2}))?\b").unwrap());
-static QUARTER_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)\bQ([1-4])\s+(20\d{2})\b").unwrap());
+static QUARTER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\bQ([1-4])\s+(20\d{2})\b").unwrap());
 
 fn parse_trigger_date(trigger: &str) -> Option<NaiveDate> {
     if let Some(cap) = ISO_DATE_RE.captures(trigger) {
@@ -657,10 +656,16 @@ pub fn cmd_check_pr(cfg: &Config, base: &str) -> Result<CheckPrResult, String> {
                 severity: "HIGH".to_string(),
                 status: "open".to_string(),
                 scope: tr.domain.clone(),
-                expected: format!("Review compromise '{}' when `{}` changes", tr.compromise, cf),
+                expected: format!(
+                    "Review compromise '{}' when `{}` changes",
+                    tr.compromise, cf
+                ),
                 actual: format!("Changed file `{}` matched trigger '{}'", cf, tr.trigger),
                 gap: format!("Prospective trigger fired on change to `{}`", cf),
-                fix: format!("Re-evaluate `{}` against compromise '{}'", cf, tr.compromise),
+                fix: format!(
+                    "Re-evaluate `{}` against compromise '{}'",
+                    cf, tr.compromise
+                ),
                 files: vec![cf.clone(), cfg.traces_rel.clone()],
                 matched_trace: Some(format!("{} — {}", tr.domain, tr.compromise)),
             });

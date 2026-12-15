@@ -439,7 +439,10 @@ fn main() {
                 if !res.counter_evidence.is_empty() {
                     println!("Counter-Evidence (Anti-Confirmation-Bias):");
                     for ce in &res.counter_evidence {
-                        println!("  - [{}] {} ({}) — {}", ce.kind, ce.title, ce.path, ce.reason);
+                        println!(
+                            "  - [{}] {} ({}) — {}",
+                            ce.kind, ce.title, ce.path, ce.reason
+                        );
                     }
                 }
             }

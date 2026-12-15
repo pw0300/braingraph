@@ -239,13 +239,12 @@ pub fn cmd_audit(
     let matches_kw = |hay: &str, kws: &[String]| kws.iter().any(|k| hay.contains(k.as_str()));
     let mut incident_citers: HashMap<&str, Vec<String>> = HashMap::new();
     for n in nodes {
-        if matches!(
-            n.universe.as_str(),
-            "ghost" | "leftover"
-        ) || matches!(
-            n.status.as_str(),
-            "superseded" | "archived" | "retired" | "deprecated"
-        ) {
+        if matches!(n.universe.as_str(), "ghost" | "leftover")
+            || matches!(
+                n.status.as_str(),
+                "superseded" | "archived" | "retired" | "deprecated"
+            )
+        {
             continue;
         }
         let hay_src = format!("{} {} {}", n.rel_path, n.title, n.tags).to_lowercase();
@@ -296,7 +295,8 @@ pub fn cmd_audit(
             continue;
         }
         let dom = n.domain.trim();
-        if dom.is_empty() || dom.eq_ignore_ascii_case("general") || dom.eq_ignore_ascii_case("meta") {
+        if dom.is_empty() || dom.eq_ignore_ascii_case("general") || dom.eq_ignore_ascii_case("meta")
+        {
             continue;
         }
         dom_docs.entry(dom).or_default().push(n);

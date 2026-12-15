@@ -289,14 +289,28 @@ impl Config {
         let preset = get_profile_preset(&tc.profile);
         let profile = preset.name.to_string();
         let planning_keywords = if tc.planning_keywords.is_empty() {
-            preset.planning_keywords.iter().map(|s| (*s).to_string()).collect()
+            preset
+                .planning_keywords
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect()
         } else {
-            tc.planning_keywords.into_iter().map(|s| s.to_lowercase()).collect()
+            tc.planning_keywords
+                .into_iter()
+                .map(|s| s.to_lowercase())
+                .collect()
         };
         let incident_keywords = if tc.incident_keywords.is_empty() {
-            preset.incident_keywords.iter().map(|s| (*s).to_string()).collect()
+            preset
+                .incident_keywords
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect()
         } else {
-            tc.incident_keywords.into_iter().map(|s| s.to_lowercase()).collect()
+            tc.incident_keywords
+                .into_iter()
+                .map(|s| s.to_lowercase())
+                .collect()
         };
 
         Config {
